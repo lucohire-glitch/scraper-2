@@ -379,17 +379,19 @@ export default function CandidateRegistration({
 
   if (resumeUploadedStep3 || resumeParsed) score += 6;
 
-  score += 3; // languages default filled (3%)
-  score += 2; // availability default filled (2%)
-  score += 2; // duration default filled (2%)
+  // Only count additional details if user has filled basic details or progressed past step 1
+  if (name.trim() || title.trim() || resumeParsed || currentStep > 1) {
+    if (languages.length > 0 && currentStep >= 3) score += 3;
+    if (availability && currentStep >= 3) score += 2;
+    if (duration && currentStep >= 3) score += 2;
+    if (waOn && (mobileVerified || mobile.trim())) score += 3;
+    if (consentCheck && activeMediums.length > 0 && (mobileVerified || emailVerified)) score += 3;
+    if (idDocUploaded) score += 8;
+    if (voiceIntro || voiceAudioUrl) score += 4;
+    if (videoIntro || videoIntroUrl) score += 4;
+  }
 
-  if (waOn) score += 3;
-  if (consentCheck && activeMediums.length > 0) score += 3;
-  if (idDocUploaded) score += 8;
-  if (voiceIntro || voiceAudioUrl) score += 4;
-  if (videoIntro || videoIntroUrl) score += 4;
-
-  score = Math.min(100, Math.max(12, score));
+  score = Math.min(100, Math.max(0, score));
 
   // Comprehensive Resume Processing & Real Autofill
   const processResumeFile = async (file: File) => {
