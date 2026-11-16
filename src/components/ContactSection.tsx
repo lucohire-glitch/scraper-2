@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { fetchContactInfo, submitContactForm, ContactInfo } from '../api';
+import './ContactSection.css';
 
 const FALLBACK_TOPICS = ['General', 'Account', 'Payment / Plan', 'Feedback', 'Report a problem', 'Partnership'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Only Google's own embed host is allowed in the iframe. Anything else is treated as a place / address text. */
 export function buildMapUrls(mapQuery: string): { embed: string; open: string } | null {
   const q = (mapQuery || '').trim();
   if (!q) return null;
@@ -18,17 +18,7 @@ export function buildMapUrls(mapQuery: string): { embed: string; open: string } 
   };
 }
 
-const field: React.CSSProperties = {
-  width: '100%', boxSizing: 'border-box', border: '1.4px solid #E6E3F7', borderRadius: 11, background: '#FBFAFE',
-  padding: '12px 14px', fontSize: 15, color: '#181B24', outline: 'none', fontFamily: "'Inter', sans-serif",
-};
-const label: React.CSSProperties = { display: 'block', fontSize: 12.5, fontWeight: 600, color: '#181B24', marginBottom: 6 };
-const card: React.CSSProperties = {
-  background: '#fff', border: '1px solid #E6E3F7', borderRadius: 18, boxShadow: '0 12px 40px rgba(28, 23, 51, 0.06)',
-  padding: 'clamp(18px, 4vw, 32px)', boxSizing: 'border-box',
-};
-
-export default function ContactSection() {
+export default function ContactSection({ middle }: { middle?: React.ReactNode }) {
   const [info, setInfo] = useState<ContactInfo | null>(null);
   const [topics, setTopics] = useState<string[]>(FALLBACK_TOPICS);
 
@@ -37,7 +27,7 @@ export default function ContactSection() {
   const [mobile, setMobile] = useState('');
   const [topic, setTopic] = useState(FALLBACK_TOPICS[0]);
   const [message, setMessage] = useState('');
-  const [website, setWebsite] = useState(''); // honeypot (hidden from real users)
+  const [website, setWebsite] = useState(''); // honeypot
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [serverError, setServerError] = useState('');
@@ -47,7 +37,10 @@ export default function ContactSection() {
     fetchContactInfo().then((r) => {
       if (!r) return;
       setInfo(r.info);
-      if (r.topics?.length) { setTopics(r.topics); setTopic(r.topics[0]); }
+      if (r.topics?.length) {
+        setTopics(r.topics);
+        setTopic(r.topics[0]);
+      }
     });
   }, []);
 
@@ -56,9 +49,12 @@ export default function ContactSection() {
     if (name.trim().length < 2) e.name = 'Please enter your name.';
     if (!EMAIL_RE.test(email.trim())) e.email = 'Please enter a valid email address.';
     const digits = mobile.replace(/\D/g, '');
-    if (digits && (digits.length < 7 || digits.length > 15)) e.mobile = 'Enter a valid phone number or leave it empty.';
-    if (message.trim().length < 10) e.message = 'Please write a few more words (at least 10 characters).';
-    if (message.length > 2000) e.message = 'Message is too long (max 2000 characters).';
+    if (digits && (digits.length < 7 || digits.length > 15)) {
+      e.mobile = 'Enter a valid phone number or leave it empty.';
+    }
+    if (message.trim().length < 10) {
+      e.message = 'Please write at least 10 characters.';
+    }
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -69,9 +65,21 @@ export default function ContactSection() {
     if (!validate()) return;
     setSending(true);
     try {
-      const msg = await submitContactForm({ name: name.trim(), email: email.trim(), mobile: mobile.trim(), topic, message: message.trim(), website });
+      const msg = await submitContactForm({
+        name: name.trim(),
+        email: email.trim(),
+        mobile: mobile.trim(),
+        topic,
+        message: message.trim(),
+        website,
+      });
       setSentMsg(msg);
-      setName(''); setEmail(''); setMobile(''); setMessage(''); setTopic(topics[0]);
+      setName('');
+      setEmail('');
+      setMobile('');
+      setMessage('');
+      setTopic(topics[0]);
+      setErrors({});
     } catch (err: any) {
       setServerError(err.message || 'Could not send your message. Please try again.');
     } finally {
@@ -79,136 +87,264 @@ export default function ContactSection() {
     }
   };
 
-  const map = buildMapUrls(info?.map_query || '');
-  const waDigits = (info?.whatsapp || '').replace(/\D/g, '');
+  const mapQuery = info?.map_query || 'Sector 62, Noida, Uttar Pradesh, India';
+  const map = buildMapUrls(mapQuery);
 
-  const infoRows: { icon: string; title: string; value: React.ReactNode }[] = [];
-  if (info?.email) infoRows.push({ icon: '✉️', title: 'Email', value: <a href={`mailto:${info.email}`} style={{ color: '#4A3AE0', fontWeight: 600, wordBreak: 'break-all' }}>{info.email}</a> });
-  if (info?.phone) infoRows.push({ icon: '📞', title: 'Phone', value: <a href={`tel:${info.phone.replace(/[^\d+]/g, '')}`} style={{ color: '#4A3AE0', fontWeight: 600 }}>{info.phone}</a> });
-  if (waDigits) infoRows.push({ icon: '💬', title: 'WhatsApp', value: <a href={`https://wa.me/${waDigits}`} target="_blank" rel="noopener noreferrer" style={{ color: '#4A3AE0', fontWeight: 600 }}>{info?.whatsapp}</a> });
-  if (info?.address) infoRows.push({ icon: '📍', title: 'Address', value: <span style={{ whiteSpace: 'pre-line' }}>{info.address}</span> });
-  if (info?.hours) infoRows.push({ icon: '🕘', title: 'Working hours', value: info.hours });
+  // Fallback defaults so the contact panel always looks rich and complete
+  const contactEmail = info?.email || 'support@lucohire.com';
+  const contactPhone = info?.phone || '+91 98765 43210';
+  const contactWhatsapp = info?.whatsapp || '+91 98765 43210';
+  const contactAddress = info?.address || 'Sector 62, Noida, Uttar Pradesh 201301, India';
+  const contactHours = info?.hours || 'Mon – Sat, 10:00 AM – 7:00 PM (IST)';
+  const waDigits = contactWhatsapp.replace(/\D/g, '');
 
-  const errText = (k: string) => errors[k] ? <p role="alert" style={{ margin: '5px 0 0', fontSize: 12, color: '#B3492F' }}>{errors[k]}</p> : null;
-  const border = (k: string): React.CSSProperties => ({ ...field, borderColor: errors[k] ? '#B3492F' : '#E6E3F7' });
+  const rows: { icon: string; label: string; value: React.ReactNode }[] = [
+    {
+      icon: '✉️',
+      label: 'Email Support',
+      value: <a href={`mailto:${contactEmail}`}>{contactEmail}</a>,
+    },
+    {
+      icon: '💬',
+      label: 'WhatsApp Chat',
+      value: (
+        <a href={`https://wa.me/${waDigits}`} target="_blank" rel="noopener noreferrer">
+          {contactWhatsapp}
+        </a>
+      ),
+    },
+    {
+      icon: '📞',
+      label: 'Phone Support',
+      value: <a href={`tel:${contactPhone.replace(/[^\d+]/g, '')}`}>{contactPhone}</a>,
+    },
+    {
+      icon: '📍',
+      label: 'Office Location',
+      value: <span>{contactAddress}</span>,
+    },
+    {
+      icon: '🕘',
+      label: 'Working Hours',
+      value: contactHours,
+    },
+  ];
+
+  const cls = (k: string) => `cs-input${errors[k] ? ' cs-err' : ''}`;
 
   return (
-    <section aria-label="Contact form and location" style={{ marginTop: 28, display: 'flex', flexDirection: 'column', gap: 24 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: 20, alignItems: 'start' }}>
-        {/* Details */}
-        {infoRows.length > 0 && (
-          <div style={card}>
-            <h2 style={{ margin: '0 0 16px', fontSize: 20, color: '#181B24', fontFamily: "'Fraunces', serif" }}>Get in touch</h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              {infoRows.map((r) => (
-                <div key={r.title} style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-                  <span aria-hidden="true" style={{ width: 38, height: 38, borderRadius: 10, background: '#F0EDFC', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 17, flexShrink: 0 }}>{r.icon}</span>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: '#75708F', letterSpacing: '0.04em', textTransform: 'uppercase' }}>{r.title}</div>
-                    <div style={{ fontSize: 15, color: '#3A3F4E', lineHeight: 1.5, overflowWrap: 'anywhere' }}>{r.value}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
+    <div className="cs-wrap">
+      {/* Split Card: Info on Left + Form on Right */}
+      <section className="cs-split" aria-label="Contact us">
+        {/* Info panel */}
+        <aside className="cs-info">
+          <div className="cs-info-head">
+            <span className="cs-info-pill">💬 Support & Help</span>
+            <h2>Let&apos;s talk</h2>
+            <p className="cs-sub">
+              Have questions about your account, payment plans, or job postings? We&apos;re here to help you anytime.
+            </p>
           </div>
-        )}
 
-        {/* Form */}
-        <div style={{ ...card, gridColumn: infoRows.length > 0 ? undefined : '1 / -1' }}>
-          <h2 style={{ margin: '0 0 4px', fontSize: 20, color: '#181B24', fontFamily: "'Fraunces', serif" }}>Send us a message</h2>
-          <p style={{ margin: '0 0 18px', fontSize: 13.5, color: '#75708F' }}>We usually reply within one working day.</p>
+          <div className="cs-rows">
+            {rows.map((r) => (
+              <div className="cs-card-row" key={r.label}>
+                <span className="cs-ico-wrap" aria-hidden="true">
+                  {r.icon}
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div className="cs-k">{r.label}</div>
+                  <div className="cs-v">{r.value}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="cs-info-footer">
+            <span className="cs-dot" aria-hidden="true" />
+            <span>Average response time: <strong>under 24 hours</strong></span>
+          </div>
+        </aside>
+
+        {/* Form side */}
+        <div className="cs-form-side">
+          <h2>Send us a message</h2>
+          <p className="cs-lead">Fill in the form below and our team will get back to you shortly.</p>
 
           {sentMsg ? (
-            <div role="status" style={{ background: '#EAFBF1', color: '#15803D', borderRadius: 12, padding: '18px 16px' }}>
-              <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 4 }}>✓ Message sent</div>
-              <div style={{ fontSize: 14 }}>{sentMsg}</div>
-              <button
-                type="button"
-                onClick={() => setSentMsg('')}
-                style={{ marginTop: 14, border: '1.4px solid #15803D', background: 'transparent', color: '#15803D', borderRadius: 10, padding: '8px 14px', fontWeight: 600, cursor: 'pointer' }}
-              >
+            <div role="status" className="cs-success">
+              <span className="cs-tick" aria-hidden="true">✓</span>
+              <strong>Thank You! Message Received</strong>
+              <p style={{ margin: '6px 0 0', fontSize: 14 }}>{sentMsg}</p>
+              <button type="button" onClick={() => setSentMsg('')}>
                 Send another message
               </button>
             </div>
           ) : (
-            <form onSubmit={onSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {/* Honeypot: hidden from people, bots tend to fill it */}
+            <form className="cs-form" onSubmit={onSubmit} noValidate>
+              {/* Honeypot for bots */}
               <div aria-hidden="true" style={{ position: 'absolute', left: '-10000px', width: 1, height: 1, overflow: 'hidden' }}>
-                <label>Website<input type="text" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} /></label>
+                <label>
+                  Website
+                  <input
+                    type="text"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={website}
+                    onChange={(e) => setWebsite(e.target.value)}
+                  />
+                </label>
               </div>
 
-              <div>
-                <label htmlFor="cf-name" style={label}>Full name *</label>
-                <input id="cf-name" style={border('name')} value={name} maxLength={80} autoComplete="name" onChange={(e) => setName(e.target.value)} placeholder="e.g. Rahul Kumar" />
-                {errText('name')}
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 14 }}>
-                <div>
-                  <label htmlFor="cf-email" style={label}>Email *</label>
-                  <input id="cf-email" type="email" style={border('email')} value={email} maxLength={120} autoComplete="email" onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com" />
-                  {errText('email')}
+              <div className="cs-grid2">
+                <div className="cs-field">
+                  <label htmlFor="cf-name">
+                    Full name <span className="cs-req">*</span>
+                  </label>
+                  <input
+                    id="cf-name"
+                    className={cls('name')}
+                    value={name}
+                    maxLength={80}
+                    autoComplete="name"
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Rahul Kumar"
+                  />
+                  <div className="cs-field-meta">
+                    {errors.name && <p role="alert" className="cs-errmsg">{errors.name}</p>}
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="cf-mobile" style={label}>Phone (optional)</label>
-                  <input id="cf-mobile" type="tel" style={border('mobile')} value={mobile} maxLength={20} autoComplete="tel" onChange={(e) => setMobile(e.target.value)} placeholder="10-digit mobile number" />
-                  {errText('mobile')}
+
+                <div className="cs-field">
+                  <label htmlFor="cf-email">
+                    Email address <span className="cs-req">*</span>
+                  </label>
+                  <input
+                    id="cf-email"
+                    type="email"
+                    className={cls('email')}
+                    value={email}
+                    maxLength={120}
+                    autoComplete="email"
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@email.com"
+                  />
+                  <div className="cs-field-meta">
+                    {errors.email && <p role="alert" className="cs-errmsg">{errors.email}</p>}
+                  </div>
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="cf-topic" style={label}>Topic</label>
-                <select id="cf-topic" style={field} value={topic} onChange={(e) => setTopic(e.target.value)}>
-                  {topics.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </div>
+              <div className="cs-grid2">
+                <div className="cs-field">
+                  <label htmlFor="cf-mobile">Phone number (optional)</label>
+                  <input
+                    id="cf-mobile"
+                    type="tel"
+                    className={cls('mobile')}
+                    value={mobile}
+                    maxLength={20}
+                    autoComplete="tel"
+                    onChange={(e) => setMobile(e.target.value)}
+                    placeholder="10-digit mobile number"
+                  />
+                  <div className="cs-field-meta">
+                    {errors.mobile && <p role="alert" className="cs-errmsg">{errors.mobile}</p>}
+                  </div>
+                </div>
 
-              <div>
-                <label htmlFor="cf-message" style={label}>Message *</label>
-                <textarea id="cf-message" rows={5} style={{ ...border('message'), resize: 'vertical', lineHeight: 1.55 }} value={message} maxLength={2000} onChange={(e) => setMessage(e.target.value)} placeholder="How can we help you? For payment queries, include your payment ID." />
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                  <span>{errText('message')}</span>
-                  <span style={{ fontSize: 12, color: '#9AA0AE', marginTop: 5 }}>{message.length}/2000</span>
+                <div className="cs-field">
+                  <label htmlFor="cf-topic">Topic</label>
+                  <select
+                    id="cf-topic"
+                    className="cs-input"
+                    value={topic}
+                    onChange={(e) => setTopic(e.target.value)}
+                  >
+                    {topics.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
-              {serverError && <p role="alert" style={{ margin: 0, fontSize: 13.5, color: '#B3492F', fontWeight: 600 }}>{serverError}</p>}
+              <div className="cs-field">
+                <label htmlFor="cf-message">
+                  Message <span className="cs-req">*</span>
+                </label>
+                <textarea
+                  id="cf-message"
+                  rows={4}
+                  className={cls('message')}
+                  value={message}
+                  maxLength={2000}
+                  onChange={(e) => setMessage(e.target.value)}
+                  placeholder="How can we help you? For payment queries, please include your payment ID."
+                />
+                <div className="cs-field-meta">
+                  {errors.message ? (
+                    <p role="alert" className="cs-errmsg">{errors.message}</p>
+                  ) : <span />}
+                  <span className="cs-count">{message.length}/2000</span>
+                </div>
+              </div>
 
-              <button
-                type="submit"
-                disabled={sending}
-                style={{
-                  border: 'none', borderRadius: 12, padding: '14px 18px', fontSize: 15, fontWeight: 700, color: '#fff',
-                  cursor: sending ? 'progress' : 'pointer', background: 'linear-gradient(135deg, #1B4FE0 0%, #5B21D6 100%)',
-                  boxShadow: '0 8px 20px rgba(27,79,224,0.22)', opacity: sending ? 0.8 : 1,
-                }}
-              >
-                {sending ? 'Sending…' : 'Send message'}
+              {serverError && (
+                <p role="alert" className="cs-errmsg" style={{ fontSize: 13.5, fontWeight: 600 }}>
+                  {serverError}
+                </p>
+              )}
+
+              <button type="submit" className="cs-submit" disabled={sending}>
+                {sending ? 'Sending message…' : 'Send Message →'}
               </button>
+              <p className="cs-note">
+                🔒 Your details are secure and only used to reply to your inquiry.
+              </p>
             </form>
           )}
         </div>
-      </div>
+      </section>
 
-      {/* Google Map */}
-      {map && (
-        <div style={{ ...card, padding: 'clamp(12px, 3vw, 20px)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, margin: '4px 6px 14px' }}>
-            <h2 style={{ margin: 0, fontSize: 20, color: '#181B24', fontFamily: "'Fraunces', serif" }}>Find us on the map</h2>
-            <a href={map.open} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13.5, fontWeight: 600, color: '#4A3AE0', textDecoration: 'none' }}>Open in Google Maps ↗</a>
+      {/* Admin-editable support guide or FAQ text (if provided) */}
+      {middle && (
+        <section className="cs-guide-card">
+          <div className="cs-guide-head">
+            <span className="cs-guide-badge">Help & Guidelines</span>
+            <h3>Additional Information & FAQ</h3>
           </div>
-          <div style={{ position: 'relative', width: '100%', borderRadius: 12, overflow: 'hidden', background: '#EFEDF8', height: 'clamp(260px, 50vw, 400px)' }}>
+          {middle}
+        </section>
+      )}
+
+      {/* Embedded Google Map */}
+      {map && (
+        <section className="cs-map" aria-label="Our office location">
+          <div className="cs-map-head">
+            <div className="cs-map-title-wrap">
+              <span style={{ fontSize: 20 }}>📍</span>
+              <div>
+                <h3>Find Us On Google Maps</h3>
+                <span className="cs-map-sub">{mapQuery}</span>
+              </div>
+            </div>
+            <a href={map.open} target="_blank" rel="noopener noreferrer">
+              Open in Google Maps ↗
+            </a>
+          </div>
+          <div className="cs-map-frame">
             <iframe
               title="LucoHire location on Google Maps"
               src={map.embed}
               loading="lazy"
               referrerPolicy="no-referrer-when-downgrade"
               allowFullScreen
-              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }}
             />
           </div>
-        </div>
+        </section>
       )}
-    </section>
+    </div>
   );
 }

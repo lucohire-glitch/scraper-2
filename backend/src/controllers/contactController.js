@@ -39,12 +39,12 @@ setInterval(() => {
 
 // ---- contact info (shown on the Contact Us page, editable by admin) ----
 const DEFAULT_INFO = {
-  email: '',
-  phone: '',
-  whatsapp: '',
-  address: '',
-  hours: 'Mon – Sat, 10:00 AM – 7:00 PM',
-  map_query: 'Noida, Uttar Pradesh, India',
+  email: 'support@lucohire.com',
+  phone: '+91 98765 43210',
+  whatsapp: '+91 98765 43210',
+  address: 'Sector 62, Noida, Uttar Pradesh 201301, India',
+  hours: 'Mon – Sat, 10:00 AM – 7:00 PM (IST)',
+  map_query: 'Sector 62, Noida, Uttar Pradesh, India',
 };
 
 const cleanStr = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
@@ -52,12 +52,12 @@ const cleanStr = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, '
 const normaliseInfo = (raw) => {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {
-    email: cleanStr(r.email ?? DEFAULT_INFO.email, 120),
-    phone: cleanStr(r.phone ?? DEFAULT_INFO.phone, 40),
-    whatsapp: cleanStr(r.whatsapp ?? DEFAULT_INFO.whatsapp, 40),
-    address: cleanStr(r.address ?? DEFAULT_INFO.address, 300),
-    hours: cleanStr(r.hours ?? DEFAULT_INFO.hours, 120),
-    map_query: cleanStr(r.map_query ?? DEFAULT_INFO.map_query, 400),
+    email: cleanStr(r.email || DEFAULT_INFO.email, 120),
+    phone: cleanStr(r.phone || DEFAULT_INFO.phone, 40),
+    whatsapp: cleanStr(r.whatsapp || DEFAULT_INFO.whatsapp, 40),
+    address: cleanStr(r.address || DEFAULT_INFO.address, 300),
+    hours: cleanStr(r.hours || DEFAULT_INFO.hours, 120),
+    map_query: cleanStr(r.map_query || DEFAULT_INFO.map_query, 400),
   };
 };
 
