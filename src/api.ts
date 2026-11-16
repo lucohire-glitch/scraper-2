@@ -754,6 +754,22 @@ export const verifyPaymentSignature = async (params: VerifyPaymentParams) => {
   return data;
 };
 
+export const claimGuestPayment = async (params: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => {
+  const res = await fetch(`${API_URL}/payment/claim`, {
+    method: 'POST',
+    headers: {
+      ...authHeaders(),
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(params)
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || 'Could not apply plan to your account');
+  }
+  return data;
+};
+
 export const loadRazorpayScript = (): Promise<boolean> => {
   return new Promise((resolve) => {
     if (typeof window === 'undefined') {

@@ -18,7 +18,10 @@ import ResumeAnalyzerView from './components/ResumeAnalyzerView';
 import FreelancersView from './components/FreelancersView';
 import AdminPortal from './components/AdminPortal';
 import UpgradeSuccessModal from './components/UpgradeSuccessModal';
-import { logout, getCurrentUser, getUserRole, getSiteSettings, createPaymentOrder, verifyPaymentSignature, loadRazorpayScript, toggleAutoRenewSubscription } from './api';
+import PlanChoiceModal from './components/PlanChoiceModal';
+import { logout, getCurrentUser, getUserRole, getSiteSettings, createPaymentOrder, verifyPaymentSignature, claimGuestPayment, loadRazorpayScript, toggleAutoRenewSubscription } from './api';
+
+const PENDING_PAID_KEY = 'luco_pending_paid_plan';
 
 const SKILLS = [
   "Logo Design", "React Developer", "Video Editing", "Content Writing", "SEO Expert",
@@ -150,13 +153,20 @@ export default function App() {
   const [isPaymentLoading, setIsPaymentLoading] = useState(false);
   const [pendingPlanToUpgrade, setPendingPlanToUpgrade] = useState<any>(null);
 
-  const handleUpgradePlan = async (plan: any) => {
-    // Strict authentication check: Do not open Razorpay unless signed in / registered
+  // Pay-first flow for guests: choose (account / register) -> pay -> sign in / sign up -> plan auto-applied
+  const [planChoice, setPlanChoice] = useState<any>(null);
+  const [hasPendingPaid, setHasPendingPaid] = useState<boolean>(() => {
+    try { return !!localStorage.getItem(PENDING_PAID_KEY); } catch { return false; }
+  });
+  const claimingRef = useRef(false);
+
+  const handleUpgradePlan = async (plan: any, guestIntent?: 'signin' | 'register') => {
     const isLoggedIn = !!(currentUser || localStorage.getItem('token') || localStorage.getItem('luco_token'));
-    if (!isLoggedIn) {
-      setPendingPlanToUpgrade(plan);
-      setIsRoleChooserOpen(true);
-      triggerAuthToast('Please Sign In or Register to purchase this plan.');
+    const isGuest = !isLoggedIn;
+
+    // Guest: first ask "I have an account / I want to register"
+    if (isGuest && !guestIntent) {
+      setPlanChoice(plan);
       return;
     }
 
@@ -220,6 +230,28 @@ export default function App() {
               planName: planTitle
             });
 
+            // Guest payment: remember proof of payment and send user to Sign In / Sign Up
+            if (isGuest) {
+              try {
+                localStorage.setItem(PENDING_PAID_KEY, JSON.stringify({
+                  razorpay_order_id: response.razorpay_order_id,
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_signature: response.razorpay_signature,
+                  planName: planTitle,
+                  expiresAt: verifyRes?.expiresAt || null,
+                }));
+              } catch (e) { }
+              setHasPendingPaid(true);
+              setPlanChoice(null);
+              triggerAuthToast('Payment successful! Ab sign in / sign up karein — plan aapke account me apply ho jayega.');
+              if (guestIntent === 'register') {
+                setIsRoleChooserOpen(true);
+              } else {
+                setIsAuthOpen(true);
+              }
+              return;
+            }
+
             // 6. Update local state & storage
             localStorage.setItem('luco_plan_upgraded', 'true');
             localStorage.setItem('luco_is_premium', 'true');
@@ -257,6 +289,7 @@ export default function App() {
         const reason = failRes.error?.description || 'Transaction cancelled';
         triggerAuthToast(`Payment: ${reason}`);
       });
+      setPlanChoice(null);
       rzp.open();
     } catch (err: any) {
       console.error('Payment initiation error:', err);
@@ -270,6 +303,64 @@ export default function App() {
     setAuthToast(msg);
     setTimeout(() => setAuthToast(null), 3000);
   };
+
+  // After Sign In / Sign Up: identify the guest payment and apply the plan to the account
+  useEffect(() => {
+    if (!currentUser || claimingRef.current) return;
+    let token = '';
+    let raw: string | null = null;
+    try {
+      token = localStorage.getItem('luco_token') || localStorage.getItem('token') || '';
+      raw = localStorage.getItem(PENDING_PAID_KEY);
+    } catch { }
+    if (!token || !raw) return;
+
+    let pending: any;
+    try { pending = JSON.parse(raw); } catch {
+      localStorage.removeItem(PENDING_PAID_KEY);
+      setHasPendingPaid(false);
+      return;
+    }
+
+    claimingRef.current = true;
+    claimGuestPayment({
+      razorpay_order_id: pending.razorpay_order_id,
+      razorpay_payment_id: pending.razorpay_payment_id,
+      razorpay_signature: pending.razorpay_signature,
+    })
+      .then((res: any) => {
+        localStorage.removeItem(PENDING_PAID_KEY);
+        setHasPendingPaid(false);
+        localStorage.setItem('luco_plan_upgraded', 'true');
+        localStorage.setItem('luco_is_premium', 'true');
+        const updated = { ...currentUser, plan: res.plan, is_paid: true, plan_expires_at: res.expiresAt };
+        setCurrentUser(updated);
+        try {
+          localStorage.setItem('user', JSON.stringify(updated));
+          localStorage.setItem('luco_user', JSON.stringify(updated));
+        } catch { }
+        setUpgradeSuccessModal({
+          planName: res.plan || pending.planName,
+          paymentId: res.paymentId || pending.razorpay_payment_id,
+          expiresAt: res.expiresAt || pending.expiresAt,
+          autoRenew: true,
+          userEmail: currentUser?.email || '',
+        });
+        triggerAuthToast('Payment identified! Plan aapke account me apply ho gaya.');
+      })
+      .catch((err: any) => {
+        const msg = String(err?.message || '');
+        // Permanent failures: stop retrying so the user is not blocked
+        if (/already linked|not found|signature/i.test(msg)) {
+          localStorage.removeItem(PENDING_PAID_KEY);
+          setHasPendingPaid(false);
+        }
+        triggerAuthToast(msg || 'Could not apply plan. Please contact support with your payment ID.');
+      })
+      .finally(() => {
+        claimingRef.current = false;
+      });
+  }, [currentUser]);
 
   const handleLoginSuccess = (data: { token: string; role: string; user: any }) => {
     setCurrentUser(data.user);
@@ -446,6 +537,31 @@ export default function App() {
   };
 
   const currentPricing = PRICING[pricingTab];
+
+  const planChoiceModalEl = (
+    <PlanChoiceModal
+      isOpen={!!planChoice}
+      planName={planChoice?.name || (planChoice?.badge ? `Paid (${planChoice.badge})` : (pricingTab === 'recruiter' ? 'Recruiter Pro' : 'Freelancer Verified'))}
+      priceLabel={planChoice?.premAmt ? `${planChoice.premAmt}${planChoice.premUnit || ''}` : (planChoice?.price ? String(planChoice.price) : undefined)}
+      loading={isPaymentLoading}
+      onChoose={(intent) => handleUpgradePlan(planChoice, intent)}
+      onClose={() => setPlanChoice(null)}
+    />
+  );
+
+  const pendingPaidBannerEl = (hasPendingPaid && !currentUser) ? (
+    <div
+      style={{
+        position: 'fixed', left: 12, right: 12, bottom: 12, zIndex: 9999, maxWidth: 520, margin: '0 auto',
+        background: '#181B24', color: '#fff', borderRadius: 14, padding: '12px 14px', display: 'flex',
+        alignItems: 'center', gap: 10, fontSize: 13.5, boxShadow: '0 10px 30px rgba(0,0,0,0.3)'
+      }}
+    >
+      <span style={{ flex: 1 }}>Payment received ✓ — sign in ya register karein, plan aapke account me apply ho jayega.</span>
+      <button type="button" onClick={() => setIsAuthOpen(true)} style={{ border: 'none', borderRadius: 9, padding: '8px 12px', fontWeight: 600, cursor: 'pointer', background: '#fff', color: '#181B24' }}>Sign in</button>
+      <button type="button" onClick={() => setIsRoleChooserOpen(true)} style={{ border: 'none', borderRadius: 9, padding: '8px 12px', fontWeight: 600, cursor: 'pointer', background: '#5B21D6', color: '#fff' }}>Register</button>
+    </div>
+  ) : null;
 
   // If Admin Portal is open (/admin or #admin)
   if (isAdminOpen) {
@@ -768,6 +884,8 @@ export default function App() {
         />
 
         {/* PLAN UPGRADE SUCCESS MODAL */}
+        {planChoiceModalEl}
+        {pendingPaidBannerEl}
         <UpgradeSuccessModal
           isOpen={!!upgradeSuccessModal}
           planName={upgradeSuccessModal?.planName || 'LucoHire Plan'}
@@ -1458,6 +1576,8 @@ export default function App() {
       )}
 
       {/* PLAN UPGRADE SUCCESS MODAL */}
+      {planChoiceModalEl}
+      {pendingPaidBannerEl}
       <UpgradeSuccessModal
         isOpen={!!upgradeSuccessModal}
         planName={upgradeSuccessModal?.planName || 'LucoHire Plan'}

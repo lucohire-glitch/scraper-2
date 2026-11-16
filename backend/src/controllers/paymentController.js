@@ -201,6 +201,98 @@ export async function verifyPayment(req, res, next) {
 }
 
 /**
+ * 2b. Claim a guest (pay-first) payment after Sign In / Sign Up and apply the plan to the account.
+ * Requires auth + the original Razorpay order id, payment id and signature (proof of payment).
+ */
+export async function claimPayment(req, res) {
+  try {
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
+    if (!req.user) {
+      return res.status(401).json({ success: false, error: 'Please sign in to activate your plan.' });
+    }
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ success: false, error: 'Missing payment details.' });
+    }
+
+    // Proof of payment: signature must be authentic
+    const expectedSignature = crypto
+      .createHmac('sha256', env.razorpay.keySecret)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest('hex');
+    if (expectedSignature !== razorpay_signature) {
+      return res.status(400).json({ success: false, error: 'Payment signature verification failed.' });
+    }
+
+    const pRes = await pool.query(`SELECT * FROM payments WHERE razorpay_order_id = $1`, [razorpay_order_id]);
+    const payment = pRes.rows[0];
+    if (!payment || String(payment.status).toLowerCase() !== 'captured') {
+      return res.status(404).json({ success: false, error: 'Paid order not found.' });
+    }
+
+    const userId = req.user.id;
+    const userRole = req.user.role === 'recruiter' ? 'recruiter' : 'candidate';
+    const table = userRole === 'recruiter' ? 'recruiters' : 'candidates';
+
+    const uRes = await pool.query(`SELECT id, email, plan_expires_at, is_paid FROM ${table} WHERE id = $1`, [userId]);
+    const userRow = uRes.rows[0];
+    if (!userRow) {
+      return res.status(404).json({ success: false, error: 'User account not found.' });
+    }
+
+    // Already claimed: allow only by the same user (idempotent), reject other accounts
+    if (payment.user_id && String(payment.user_id) !== String(userId)) {
+      return res.status(409).json({ success: false, error: 'This payment is already linked to another account.' });
+    }
+    if (payment.user_id && String(payment.user_id) === String(userId) && payment.expires_at && userRow.is_paid) {
+      return res.json({
+        success: true,
+        alreadyClaimed: true,
+        plan: payment.plan_name,
+        expiresAt: new Date(payment.expires_at).toISOString(),
+        paymentId: razorpay_payment_id,
+        autoRenew: true,
+      });
+    }
+
+    const targetPlan = payment.plan_name || 'LucoHire Pro';
+    const lowerPlan = String(targetPlan).toLowerCase();
+    const durationDays = (lowerPlan.includes('annual') || lowerPlan.includes('year')) ? 365 : 30;
+
+    let baseTime = Date.now();
+    if (userRow.is_paid && userRow.plan_expires_at) {
+      const existing = new Date(userRow.plan_expires_at).getTime();
+      if (existing > baseTime) baseTime = existing;
+    }
+    const expiresAt = new Date(baseTime + durationDays * 24 * 60 * 60 * 1000);
+
+    await pool.query(
+      `UPDATE payments SET user_id = $1, user_email = $2, user_role = $3, expires_at = $4, updated_at = now()
+       WHERE razorpay_order_id = $5`,
+      [userId, userRow.email, userRole, expiresAt, razorpay_order_id]
+    );
+    await pool.query(
+      `UPDATE ${table}
+       SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now()
+       WHERE id = $3`,
+      [targetPlan, expiresAt, userId]
+    );
+
+    return res.json({
+      success: true,
+      message: 'Payment identified and plan applied to your account!',
+      plan: targetPlan,
+      expiresAt: expiresAt.toISOString(),
+      paymentId: razorpay_payment_id,
+      autoRenew: true,
+      role: userRole,
+    });
+  } catch (err) {
+    console.error('[RAZORPAY CLAIM ERROR]', err);
+    return res.status(500).json({ success: false, error: err.message || 'Could not apply plan to account' });
+  }
+}
+
+/**
  * 3. Get Public Razorpay Key ID
  */
 export async function getRazorpayKey(req, res) {
