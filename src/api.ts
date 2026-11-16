@@ -694,6 +694,53 @@ export const updateSiteSettings = async (settings: Partial<SiteSettings>): Promi
 };
 
 
+// 7. Footer / service pages (admin-managed content)
+export interface SitePageRecord {
+  slug: string;
+  title: string;
+  content: string;
+  updated_at?: string;
+}
+
+/** Public: returns the admin-customised version of a page, or null when the default should be shown */
+export const fetchSitePage = async (slug: string): Promise<SitePageRecord | null> => {
+  try {
+    const res = await fetch(`${API_URL}/pages/${encodeURIComponent(slug)}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.page || null;
+  } catch {
+    return null;
+  }
+};
+
+export const adminFetchSitePages = async (): Promise<SitePageRecord[]> => {
+  const res = await fetch(`${API_URL}/admin/pages`, { headers: authHeaders() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load pages');
+  return data.pages || [];
+};
+
+export const adminSaveSitePage = async (slug: string, payload: { title: string; content: string }): Promise<SitePageRecord> => {
+  const res = await fetch(`${API_URL}/admin/pages/${encodeURIComponent(slug)}`, {
+    method: 'PUT',
+    headers: authHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save page');
+  return data.page;
+};
+
+export const adminResetSitePage = async (slug: string): Promise<void> => {
+  const res = await fetch(`${API_URL}/admin/pages/${encodeURIComponent(slug)}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to reset page');
+};
+
 // 5. Razorpay Payment Gateway APIs
 export interface CreateOrderParams {
   planId?: string | number;

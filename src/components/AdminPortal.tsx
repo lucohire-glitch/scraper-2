@@ -79,6 +79,7 @@ import {
   Copy,
 } from 'lucide-react';
 import AdminScraperView from './AdminScraperView';
+import AdminPagesManager from './AdminPagesManager';
 
 interface AdminPortalProps {
   onBackToSite: () => void;
@@ -102,7 +103,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Dashboard & Users list states
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'all' | 'candidates' | 'recruiters' | 'plans' | 'paths' | 'scraper' | 'settings' | 'subscriptions'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'all' | 'candidates' | 'recruiters' | 'plans' | 'paths' | 'scraper' | 'settings' | 'subscriptions' | 'pages'>('dashboard');
   // Subscriptions & Payment state
   const [subscriptions, setSubscriptions] = useState<SubscriptionItem[]>([]);
   const [isLoadingSubscriptions, setIsLoadingSubscriptions] = useState(false);
@@ -1306,6 +1307,25 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
             <span className="admin-nav-count">{careerPaths.length}</span>
           </button>
 
+          <div className="admin-menu-section-label" style={{ marginTop: 14 }}>Website Content</div>
+
+          <button
+            type="button"
+            className={`admin-nav-item ${activeTab === 'pages' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('pages');
+              setIsMobileSidebarOpen(false);
+            }}
+          >
+            <div className="admin-nav-left">
+              <span className="admin-nav-icon-badge" style={{ background: 'var(--lavender-50)', color: 'var(--violet-700)' }}>
+                <Settings size={15} />
+              </span>
+              <span>Footer Pages</span>
+            </div>
+            <span className="admin-nav-count">8</span>
+          </button>
+
           <div className="admin-menu-section-label" style={{ marginTop: 14 }}>Automation</div>
 
           <button
@@ -1444,6 +1464,8 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                 ? 'Career Paths Management'
                 : activeTab === 'subscriptions'
                 ? 'Subscriptions & Orders (Razorpay)'
+                : activeTab === 'pages'
+                ? 'Footer Pages'
                 : 'All Registered Users'}
             </h1>
           </div>
@@ -2032,6 +2054,8 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                 </div>
               </div>
             </div>
+          ) : activeTab === 'pages' ? (
+            <AdminPagesManager />
           ) : activeTab === 'plans' ? (
             /* ========================================================
                VIEW: PLANS & PRICING MANAGEMENT (ADMIN CRUD)

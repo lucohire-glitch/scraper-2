@@ -86,6 +86,13 @@ export async function initSchema() {
     ALTER TABLE payments ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
     ALTER TABLE payments ADD COLUMN IF NOT EXISTS guest_email TEXT;
 
+    CREATE TABLE IF NOT EXISTS site_pages (
+      slug TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
     -- Ensure all existing paid users have auto_renew active (unless explicitly disabled) and a valid plan_expires_at
     UPDATE candidates 
     SET auto_renew = TRUE 

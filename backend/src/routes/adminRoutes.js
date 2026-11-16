@@ -30,6 +30,7 @@ import {
   deleteSkill,
 } from '../controllers/resumeSkillController.js';
 import { asyncHandler, requireAdmin } from '../middleware/auth.js';
+import { listPages, savePage, resetPage } from '../controllers/pageController.js';
 
 const router = Router();
 
@@ -65,6 +66,11 @@ router.delete('/skills/:id', requireAdmin, asyncHandler(deleteSkill));
 // Site Settings Management (Freelancer Switch etc.)
 router.get('/settings', asyncHandler(getSiteSettings));
 router.put('/settings', requireAdmin, asyncHandler(updateSiteSettings));
+
+// Footer / service pages content (About, Privacy, Terms, ...)
+router.get('/pages', requireAdmin, asyncHandler(listPages));
+router.put('/pages/:slug', requireAdmin, asyncHandler(savePage));
+router.delete('/pages/:slug', requireAdmin, asyncHandler(resetPage));
 
 // Subscriptions & Payment Transactions
 router.get('/subscriptions', requireAdmin, asyncHandler(getAllSubscriptions));

@@ -9,6 +9,7 @@ import resumeSkillRoutes from './routes/resumeSkillRoutes.js';
 import resumeAnalysisRoutes from './routes/resumeAnalysisRoutes.js';
 import scraperRoutes from './routes/scraperRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
+import pageRoutes from './routes/pageRoutes.js';
 import { errorHandler } from './middleware/auth.js';
 import { getSiteSettings } from './controllers/adminController.js';
 
@@ -34,6 +35,7 @@ app.use('/api/skills', resumeSkillRoutes);
 app.use('/api/resume', resumeAnalysisRoutes);
 app.use('/api/scraper', scraperRoutes);
 app.use('/api/payment', paymentRoutes);
+app.use('/api/pages', pageRoutes);
 
 app.use(errorHandler);
 

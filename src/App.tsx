@@ -19,6 +19,8 @@ import FreelancersView from './components/FreelancersView';
 import AdminPortal from './components/AdminPortal';
 import UpgradeSuccessModal from './components/UpgradeSuccessModal';
 import PlanChoiceModal from './components/PlanChoiceModal';
+import SitePageView from './components/SitePageView';
+import { slugFromHash, pageHref } from './utils/sitePages';
 import { logout, getCurrentUser, getUserRole, getSiteSettings, createPaymentOrder, verifyPaymentSignature, claimGuestPayment, loadRazorpayScript, toggleAutoRenewSubscription } from './api';
 
 const PENDING_PAID_KEY = 'luco_pending_paid_plan';
@@ -109,6 +111,15 @@ export default function App() {
     return false;
   });
   const [isAuthOpen, setIsAuthOpen] = useState(false);
+  // Footer / service pages (#/p/<slug>)
+  const [sitePageSlug, setSitePageSlug] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? slugFromHash(window.location.hash) : null
+  );
+  useEffect(() => {
+    const onHash = () => setSitePageSlug(slugFromHash(window.location.hash));
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
   const [isRoleChooserOpen, setIsRoleChooserOpen] = useState(false);
   const [isCandidateRegOpen, setIsCandidateRegOpen] = useState(false);
   const [isRecruiterRegOpen, setIsRecruiterRegOpen] = useState(false);
@@ -569,6 +580,20 @@ export default function App() {
   // If Admin Portal is open (/admin or #admin)
   if (isAdminOpen) {
     return <AdminPortal onBackToSite={handleBackFromAdmin} />;
+  }
+
+  // Footer service pages (About, Privacy, Terms, ...) managed from Admin → Footer Pages
+  if (sitePageSlug) {
+    return (
+      <SitePageView
+        slug={sitePageSlug}
+        onBack={() => {
+          history.pushState(null, '', window.location.pathname + window.location.search);
+          setSitePageSlug(null);
+          window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+        }}
+      />
+    );
   }
 
   // If user clicked "Find Freelancer", open the exact FreelancersView
@@ -1658,9 +1683,9 @@ export default function App() {
                   </a>
                 )}
                 <a href="#profile" onClick={(e) => { e.preventDefault(); setIsCandidateRegOpen(true); }}>Create Your Profile</a>
-                <a href="#tips" onClick={(e) => e.preventDefault()}>{freelancersEnabled ? 'Freelancing Tips' : 'Career Tips'}</a>
+                <a href={pageHref('career-tips')}>{freelancersEnabled ? 'Freelancing Tips' : 'Career Tips'}</a>
                 <a href="#pricing" onClick={(e) => { e.preventDefault(); scrollTo('pricingSection'); }}>Pricing</a>
-                <a href="#help" onClick={(e) => e.preventDefault()}>Help Center</a>
+                <a href={pageHref('help-center')}>Help Center</a>
               </div>
               <div className="footer-col">
                 <h5>For Clients &amp; Recruiters</h5>
@@ -1671,15 +1696,15 @@ export default function App() {
                   <a href="#find" onClick={(e) => { e.preventDefault(); setIsRecruiterRegOpen(true); }}>Find Candidates</a>
                 )}
                 <a href="#pricing" onClick={(e) => { e.preventDefault(); scrollTo('pricingSection'); }}>Pricing</a>
-                <a href="#resources" onClick={(e) => e.preventDefault()}>Resources</a>
+                <a href={pageHref('resources')}>Resources</a>
               </div>
               <div className="footer-col">
                 <h5>Company</h5>
-                <a href="#about" onClick={(e) => e.preventDefault()}>About Us</a>
-                <a href="#privacy" onClick={(e) => e.preventDefault()}>Privacy Policy</a>
-                <a href="#terms" onClick={(e) => e.preventDefault()}>Terms &amp; Conditions</a>
-                <a href="#contact" onClick={(e) => e.preventDefault()}>Contact Us</a>
-                <a href="#refund" onClick={(e) => e.preventDefault()}>Refund Policy</a>
+                <a href={pageHref('about-us')}>About Us</a>
+                <a href={pageHref('privacy-policy')}>Privacy Policy</a>
+                <a href={pageHref('terms-conditions')}>Terms &amp; Conditions</a>
+                <a href={pageHref('contact-us')}>Contact Us</a>
+                <a href={pageHref('refund-policy')}>Refund Policy</a>
               </div>
             </div>
 
