@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { fetchSitePage } from '../api';
-import { SITE_PAGES, getDefaultPage, pageHref } from '../utils/sitePages';
+import { getDefaultPage } from '../utils/sitePages';
 import { sanitizeRich, toHtml } from '../utils/richText';
 import SiteHeader, { SiteNavActions } from './SiteHeader';
 import SiteFooter, { SiteFooterProps } from './SiteFooter';
@@ -81,21 +81,6 @@ export default function SitePageView({ slug, freelancersEnabled, currentUser, na
             <p style={{ color: '#767B8A', margin: 0 }}>This page could not be found.</p>
           )}
         </article>
-
-        <nav aria-label="More pages" style={{ marginTop: 28 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.08em', color: '#75708F', marginBottom: 10 }}>EXPLORE MORE</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {SITE_PAGES.filter((p) => p.slug !== slug).map((p) => (
-              <a
-                key={p.slug}
-                href={pageHref(p.slug)}
-                style={{ fontSize: 13, fontWeight: 600, color: '#4A3AE0', background: '#fff', border: '1px solid #E6E3F7', borderRadius: 999, padding: '8px 14px', textDecoration: 'none' }}
-              >
-                {p.label}
-              </a>
-            ))}
-          </div>
-        </nav>
       </main>
 
       <SiteFooter freelancersEnabled={freelancersEnabled} {...footerActions} />
