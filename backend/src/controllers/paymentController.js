@@ -15,10 +15,19 @@ const getRazorpayInstance = () => {
  */
 export async function createOrder(req, res, next) {
   try {
-    const { planId, planName, amount, role } = req.body;
+    const { planId, planName, amount, role, guestEmail } = req.body;
 
     if (!amount || Number(amount) <= 0) {
       return res.status(400).json({ success: false, error: 'Valid plan amount is required' });
+    }
+
+    // Guest (pay-first) checkout must provide a valid email so the payment can be identified later.
+    // Stored in a separate column so it never auto-links to an account that merely shares the email.
+    const cleanGuestEmail = guestEmail ? String(guestEmail).toLowerCase().trim() : '';
+    if (!req.user) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanGuestEmail)) {
+        return res.status(400).json({ success: false, error: 'A valid email is required to continue.' });
+      }
     }
 
     const amountInPaise = Math.round(Number(amount) * 100);
@@ -33,18 +42,18 @@ export async function createOrder(req, res, next) {
         planId: planId ? String(planId) : 'custom',
         planName: planName || 'LucoHire Plan',
         role: role || (req.user ? req.user.role : 'candidate'),
-        userEmail: req.user ? req.user.email : (req.body.userEmail || ''),
+        userEmail: req.user ? req.user.email : cleanGuestEmail,
       },
     });
 
     // Save order in database
     const userId = req.user ? req.user.id : null;
-    const userEmail = req.user ? req.user.email : (req.body.userEmail || null);
+    const userEmail = req.user ? req.user.email : null;
     const userRole = req.user ? req.user.role : (role || 'candidate');
 
     await pool.query(
-      `INSERT INTO payments (user_id, user_email, user_role, plan_id, plan_name, amount, currency, razorpay_order_id, status, receipt)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      `INSERT INTO payments (user_id, user_email, user_role, plan_id, plan_name, amount, currency, razorpay_order_id, status, receipt, guest_email)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         userId,
         userEmail,
@@ -56,6 +65,7 @@ export async function createOrder(req, res, next) {
         order.id,
         'created',
         receipt,
+        req.user ? null : cleanGuestEmail,
       ]
     );
 
@@ -265,11 +275,14 @@ export async function claimPayment(req, res) {
     }
     const expiresAt = new Date(baseTime + durationDays * 24 * 60 * 60 * 1000);
 
-    await pool.query(
+    const lock = await pool.query(
       `UPDATE payments SET user_id = $1, user_email = $2, user_role = $3, expires_at = $4, updated_at = now()
-       WHERE razorpay_order_id = $5`,
+       WHERE razorpay_order_id = $5 AND (user_id IS NULL OR user_id = $1) RETURNING id`,
       [userId, userRow.email, userRole, expiresAt, razorpay_order_id]
     );
+    if (!lock.rows.length) {
+      return res.status(409).json({ success: false, error: 'This payment is already linked to another account.' });
+    }
     await pool.query(
       `UPDATE ${table}
        SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now()
@@ -289,6 +302,58 @@ export async function claimPayment(req, res) {
   } catch (err) {
     console.error('[RAZORPAY CLAIM ERROR]', err);
     return res.status(500).json({ success: false, error: err.message || 'Could not apply plan to account' });
+  }
+}
+
+/**
+ * Recovery for guest payments when the browser proof is lost (cleared storage / other device).
+ * ONLY call this when the account email is verified by a trusted provider (e.g. Google sign-in),
+ * so nobody can take over a stranger's payment by merely typing their email.
+ */
+export async function recoverGuestPaymentsByVerifiedEmail(userRow, role) {
+  try {
+    if (!userRow || !userRow.email) return null;
+    const table = role === 'recruiter' ? 'recruiters' : 'candidates';
+    const pRes = await pool.query(
+      `SELECT * FROM payments
+       WHERE user_id IS NULL AND status = 'captured' AND guest_email IS NOT NULL
+         AND LOWER(guest_email) = LOWER($1) AND created_at > now() - interval '30 days'
+       ORDER BY created_at ASC`,
+      [userRow.email]
+    );
+    if (!pRes.rows.length) return null;
+
+    let paidUntil = (userRow.is_paid && userRow.plan_expires_at && new Date(userRow.plan_expires_at).getTime() > Date.now())
+      ? new Date(userRow.plan_expires_at).getTime()
+      : Date.now();
+    let lastPlan = null;
+
+    for (const payment of pRes.rows) {
+      const targetPlan = payment.plan_name || 'LucoHire Pro';
+      const lower = String(targetPlan).toLowerCase();
+      const days = (lower.includes('annual') || lower.includes('year')) ? 365 : 30;
+      paidUntil += days * 24 * 60 * 60 * 1000;
+      const expiresAt = new Date(paidUntil);
+      // Atomic claim: only succeeds if still unclaimed
+      const upd = await pool.query(
+        `UPDATE payments SET user_id = $1, user_email = $2, user_role = $3, expires_at = $4, updated_at = now()
+         WHERE razorpay_order_id = $5 AND user_id IS NULL RETURNING id`,
+        [userRow.id, userRow.email, role, expiresAt, payment.razorpay_order_id]
+      );
+      if (upd.rows.length) lastPlan = { plan: targetPlan, expiresAt };
+    }
+    if (!lastPlan) return null;
+
+    await pool.query(
+      `UPDATE ${table}
+       SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now()
+       WHERE id = $3`,
+      [lastPlan.plan, lastPlan.expiresAt, userRow.id]
+    );
+    return lastPlan;
+  } catch (err) {
+    console.warn('[Payment recovery] failed:', err.message);
+    return null;
   }
 }
 

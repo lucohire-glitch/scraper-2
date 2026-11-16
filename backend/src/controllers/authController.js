@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import { CandidateModel } from '../models/candidateModel.js';
 import { RecruiterModel } from '../models/recruiterModel.js';
 import { signToken, publicUser } from '../utils/token.js';
-import { syncAndProcessUserSubscription } from './paymentController.js';
+import { syncAndProcessUserSubscription, recoverGuestPaymentsByVerifiedEmail } from './paymentController.js';
 
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 const MOBILE_REGEX = /^[6-9]\d{9}$/;
@@ -371,54 +371,44 @@ export const getPublicCandidates = async (req, res) => {
 
 export const googleAuth = async (req, res) => {
   try {
-    const { credential, access_token, user_info, role = 'candidate' } = req.body || {};
+    const { credential, access_token, role = 'candidate' } = req.body || {};
+    const expectedClientId = process.env.GOOGLE_CLIENT_ID || '229774911337-cs1qkiri0q3bhdcpi7bqbqiaj0thqe4q.apps.googleusercontent.com';
     let googleData = null;
 
-    // 1. If access_token provided, fetch userinfo from Google
+    // Only Google-verified identities are accepted (no client-supplied profile, no unverified JWT decoding).
     if (access_token) {
       try {
-        const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-          headers: { Authorization: `Bearer ${access_token}` }
-        });
-        if (userRes.ok) {
-          googleData = await userRes.json();
-        }
-      } catch (e) {
-        console.warn('[Google OAuth] Access token fetch failed:', e.message);
-      }
-    }
-
-    // 2. If credential (ID token JWT) provided, verify with Google tokeninfo
-    if (!googleData && credential) {
-      try {
-        const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${credential}`);
-        if (verifyRes.ok) {
-          googleData = await verifyRes.json();
-        }
-      } catch (e) {
-        console.warn('[Google OAuth] Tokeninfo fetch failed:', e.message);
-      }
-
-      // Fallback: decode JWT payload
-      if (!googleData) {
-        try {
-          const payloadBase64 = credential.split('.')[1];
-          if (payloadBase64) {
-            googleData = JSON.parse(Buffer.from(payloadBase64, 'base64').toString('utf8'));
+        // Make sure the token was issued for OUR app
+        const infoRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(access_token)}`);
+        if (infoRes.ok) {
+          const info = await infoRes.json();
+          if ((info.aud || info.azp) === expectedClientId) {
+            const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+              headers: { Authorization: `Bearer ${access_token}` }
+            });
+            if (userRes.ok) googleData = await userRes.json();
           }
-        } catch (jwtErr) {
-          console.warn('[Google OAuth] JWT decode failed:', jwtErr.message);
         }
+      } catch (e) {
+        console.warn('[Google OAuth] Access token verification failed:', e.message);
       }
-    }
-
-    // 3. Client-provided user_info fallback
-    if (!googleData && user_info?.email) {
-      googleData = user_info;
+    } else if (credential) {
+      try {
+        const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+        if (verifyRes.ok) {
+          const info = await verifyRes.json();
+          if (info.aud === expectedClientId) googleData = info;
+        }
+      } catch (e) {
+        console.warn('[Google OAuth] ID token verification failed:', e.message);
+      }
     }
 
     if (!googleData || !googleData.email) {
       return res.status(400).json({ error: 'Failed to verify Google account credentials.' });
+    }
+    if (googleData.email_verified !== true && googleData.email_verified !== 'true') {
+      return res.status(400).json({ error: 'Your Google email is not verified.' });
     }
 
     const targetEmail = normEmail(googleData.email);
@@ -430,6 +420,9 @@ export const googleAuth = async (req, res) => {
     for (const [Model, rRole] of [[CandidateModel, 'candidate'], [RecruiterModel, 'recruiter']]) {
       let row = await Model.findByEmail(targetEmail);
       if (row) {
+        // Google verified this email -> safe to recover any unclaimed guest payment made with it
+        await recoverGuestPaymentsByVerifiedEmail(row, rRole);
+        row = (await Model.findById(row.id)) || row;
         try {
           const sub = await syncAndProcessUserSubscription(row, rRole);
           if (sub) {
@@ -448,7 +441,7 @@ export const googleAuth = async (req, res) => {
     const dummyPasswordHash = await bcrypt.hash('GOOGLE_USER_' + Date.now() + '_' + Math.random(), 10);
 
     if (targetRole === 'recruiter') {
-      const row = await RecruiterModel.create({
+      let row = await RecruiterModel.create({
         name,
         email: targetEmail,
         mobile: null,
@@ -461,9 +454,11 @@ export const googleAuth = async (req, res) => {
           verified: true
         }
       });
+      await recoverGuestPaymentsByVerifiedEmail(row, 'recruiter');
+      row = (await RecruiterModel.findById(row.id)) || row;
       return respond(res, 201, 'recruiter', row);
     } else {
-      const row = await CandidateModel.create({
+      let row = await CandidateModel.create({
         name,
         email: targetEmail,
         mobile: null,
@@ -478,6 +473,8 @@ export const googleAuth = async (req, res) => {
           verified: true
         }
       });
+      await recoverGuestPaymentsByVerifiedEmail(row, 'candidate');
+      row = (await CandidateModel.findById(row.id)) || row;
       return respond(res, 201, 'candidate', row);
     }
   } catch (err) {

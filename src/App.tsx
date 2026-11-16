@@ -160,7 +160,7 @@ export default function App() {
   });
   const claimingRef = useRef(false);
 
-  const handleUpgradePlan = async (plan: any, guestIntent?: 'signin' | 'register') => {
+  const handleUpgradePlan = async (plan: any, guestIntent?: 'signin' | 'register', guestEmail?: string) => {
     const isLoggedIn = !!(currentUser || localStorage.getItem('token') || localStorage.getItem('luco_token'));
     const isGuest = !isLoggedIn;
 
@@ -202,7 +202,8 @@ export default function App() {
         planName: planTitle,
         amount: priceNum,
         role: planRole,
-        userEmail: currentUser?.email
+        userEmail: currentUser?.email,
+        guestEmail: isGuest ? guestEmail : undefined
       });
 
       // 4. Open Razorpay Checkout modal
@@ -215,7 +216,7 @@ export default function App() {
         order_id: orderData.orderId,
         prefill: {
           name: currentUser?.name || '',
-          email: currentUser?.email || '',
+          email: currentUser?.email || guestEmail || '',
           contact: currentUser?.mobile || ''
         },
         theme: {
@@ -239,6 +240,7 @@ export default function App() {
                   razorpay_payment_id: response.razorpay_payment_id,
                   razorpay_signature: response.razorpay_signature,
                   planName: planTitle,
+                  guestEmail: guestEmail || '',
                   expiresAt: verifyRes?.expiresAt || null,
                 }));
               } catch (e) { }
@@ -545,7 +547,7 @@ export default function App() {
       planName={planChoice?.name || (planChoice?.badge ? `Paid (${planChoice.badge})` : ((planChoice?.role || pricingTab) === 'recruiter' ? 'Recruiter Pro' : 'Freelancer Verified'))}
       priceLabel={planChoice?.premAmt ? `${planChoice.premAmt}${planChoice.premUnit || ''}` : (planChoice?.price ? String(planChoice.price) : undefined)}
       loading={isPaymentLoading}
-      onChoose={(intent) => handleUpgradePlan(planChoice, intent)}
+      onChoose={(intent, email) => handleUpgradePlan(planChoice, intent, email)}
       onClose={() => setPlanChoice(null)}
     />
   );

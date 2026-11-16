@@ -701,6 +701,7 @@ export interface CreateOrderParams {
   amount: number;
   role?: string;
   userEmail?: string;
+  guestEmail?: string;
 }
 
 export interface VerifyPaymentParams {

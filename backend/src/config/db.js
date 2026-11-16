@@ -84,6 +84,7 @@ export async function initSchema() {
 
     ALTER TABLE payments ADD COLUMN IF NOT EXISTS is_auto_renew BOOLEAN DEFAULT FALSE;
     ALTER TABLE payments ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS guest_email TEXT;
 
     -- Ensure all existing paid users have auto_renew active (unless explicitly disabled) and a valid plan_expires_at
     UPDATE candidates 
