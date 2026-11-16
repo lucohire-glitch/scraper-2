@@ -20,6 +20,7 @@ import AdminPortal from './components/AdminPortal';
 import UpgradeSuccessModal from './components/UpgradeSuccessModal';
 import PlanChoiceModal from './components/PlanChoiceModal';
 import SitePageView from './components/SitePageView';
+import SiteFooter from './components/SiteFooter';
 import { slugFromHash, pageHref } from './utils/sitePages';
 import { logout, getCurrentUser, getUserRole, getSiteSettings, createPaymentOrder, verifyPaymentSignature, claimGuestPayment, loadRazorpayScript, toggleAutoRenewSubscription } from './api';
 
@@ -92,8 +93,6 @@ export default function App() {
   const [searchInputVal, setSearchInputVal] = useState('');
   const [suggestVisible, setSuggestVisible] = useState(false);
   const [favorites, setFavorites] = useState<Record<string, boolean>>({});
-  const [newsletterEmail, setNewsletterEmail] = useState('');
-  const [newsletterSubscribed, setNewsletterSubscribed] = useState(false);
 
   // Modals & Screen states
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -584,13 +583,43 @@ export default function App() {
 
   // Footer service pages (About, Privacy, Terms, ...) managed from Admin → Footer Pages
   if (sitePageSlug) {
+    // Leave the page (back to the home page), then optionally run an action once home is rendered
+    const leaveSitePage = (after?: () => void) => {
+      history.pushState(null, '', window.location.pathname + window.location.search);
+      setSitePageSlug(null);
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      if (after) setTimeout(after, 150);
+    };
     return (
       <SitePageView
         slug={sitePageSlug}
-        onBack={() => {
-          history.pushState(null, '', window.location.pathname + window.location.search);
-          setSitePageSlug(null);
-          window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+        freelancersEnabled={freelancersEnabled}
+        currentUser={currentUser}
+        navActions={{
+          goHome: () => leaveSitePage(),
+          goSection: (id) => leaveSitePage(() => scrollTo(id)),
+          signIn: () => leaveSitePage(() => setIsAuthOpen(true)),
+          signUp: () => leaveSitePage(() => setIsRoleChooserOpen(true)),
+          dashboard: () => leaveSitePage(() => {
+            setCandidateData(currentUser);
+            if (userRole === 'recruiter') setIsEmployerDashboardOpen(true);
+            else setIsProfileHomeOpen(true);
+          }),
+        }}
+        footerActions={{
+          onLogoClick: () => leaveSitePage(),
+          onFindJobs: () => leaveSitePage(() => {
+            if (!freelancersEnabled) setIsJobsSearchOpen(true);
+            else setIsCandidateRegOpen(true);
+          }),
+          onCheckResume: () => leaveSitePage(() => setIsResumeCheckOpen(true)),
+          onCreateProfile: () => leaveSitePage(() => setIsCandidateRegOpen(true)),
+          onPricing: () => leaveSitePage(() => scrollTo('pricingSection')),
+          onPostRequirement: () => leaveSitePage(() => setIsRecruiterRegOpen(true)),
+          onFindTalent: () => leaveSitePage(() => {
+            if (freelancersEnabled) setIsFreelancersViewOpen(true);
+            else setIsRecruiterRegOpen(true);
+          }),
         }}
       />
     );
@@ -1625,125 +1654,36 @@ export default function App() {
 
 
       {/* FOOTER */}
-      <footer className="footer">
-        <div className="footer-inner">
-          <div className="footer-brand-side">
-            <div
-              className="logo"
-              onClick={() => {
-                setIsResumeCheckOpen(false);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}
-            >
-              <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #E5E7EB', flexShrink: 0 }}>
-                <LucoLogo size={20} />
-              </div>
-              <div>
-                <span className="luco">Luco</span>
-                <span className="hire" style={{ color: 'var(--gold)' }}>Hire</span>
-              </div>
-            </div>
-            <p className="ftag">
-              {freelancersEnabled
-                ? "India's AI-assisted freelance marketplace to hire verified freelancers online and find freelance jobs that actually pay — fair distribution, WhatsApp-first support."
-                : "India's AI-assisted hiring & career platform to find top jobs, check ATS resumes, and hire verified candidates — WhatsApp-first support."}
-            </p>
-
-            <div className="footer-social">
-              <a href="#facebook" aria-label="Facebook" onClick={(e) => e.preventDefault()}>f</a>
-              <a href="#twitter" aria-label="Twitter" onClick={(e) => e.preventDefault()}>𝕏</a>
-              <a href="#linkedin" aria-label="LinkedIn" onClick={(e) => e.preventDefault()}>in</a>
-              <a href="#instagram" aria-label="Instagram" onClick={(e) => e.preventDefault()}>📷</a>
-            </div>
-          </div>
-
-          <div className="footer-links-side">
-            <div className="footer-cols">
-              <div className="footer-col">
-                <h5>{freelancersEnabled ? 'For Freelancers' : 'For Candidates'}</h5>
-                <a href="#jobs" onClick={(e) => {
-                  e.preventDefault();
-                  if (!freelancersEnabled) {
-                    setIsJobsSearchOpen(true);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  } else {
-                    setIsCandidateRegOpen(true);
-                  }
-                }}>
-                  {freelancersEnabled ? 'Find Freelance Jobs' : 'Find Jobs'}
-                </a>
-                {!freelancersEnabled && (
-                  <a href="#resume" onClick={(e) => {
-                    e.preventDefault();
-                    setIsResumeCheckOpen(true);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}>
-                    Check ATS Resume
-                  </a>
-                )}
-                <a href="#profile" onClick={(e) => { e.preventDefault(); setIsCandidateRegOpen(true); }}>Create Your Profile</a>
-                <a href={pageHref('career-tips')}>{freelancersEnabled ? 'Freelancing Tips' : 'Career Tips'}</a>
-                <a href="#pricing" onClick={(e) => { e.preventDefault(); scrollTo('pricingSection'); }}>Pricing</a>
-                <a href={pageHref('help-center')}>Help Center</a>
-              </div>
-              <div className="footer-col">
-                <h5>For Clients &amp; Recruiters</h5>
-                <a href="#post" onClick={(e) => { e.preventDefault(); setIsRecruiterRegOpen(true); }}>Post a Requirement</a>
-                {freelancersEnabled ? (
-                  <a href="#find" onClick={(e) => { e.preventDefault(); setIsFreelancersViewOpen(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Find Freelancers</a>
-                ) : (
-                  <a href="#find" onClick={(e) => { e.preventDefault(); setIsRecruiterRegOpen(true); }}>Find Candidates</a>
-                )}
-                <a href="#pricing" onClick={(e) => { e.preventDefault(); scrollTo('pricingSection'); }}>Pricing</a>
-                <a href={pageHref('resources')}>Resources</a>
-              </div>
-              <div className="footer-col">
-                <h5>Company</h5>
-                <a href={pageHref('about-us')}>About Us</a>
-                <a href={pageHref('privacy-policy')}>Privacy Policy</a>
-                <a href={pageHref('terms-conditions')}>Terms &amp; Conditions</a>
-                <a href={pageHref('contact-us')}>Contact Us</a>
-                <a href={pageHref('refund-policy')}>Refund Policy</a>
-              </div>
-            </div>
-
-            <div className="footer-news">
-              <h5>Stay Updated</h5>
-              <p>{freelancersEnabled ? 'Freelance job alerts & platform news — once a month.' : 'Job alerts & platform news — once a month.'}</p>
-              {newsletterSubscribed ? (
-                <p style={{ color: '#8CF0C2', fontWeight: 600, fontSize: '13px' }}>
-                  ✓ Subscribed! You will receive {freelancersEnabled ? 'freelance job alerts' : 'job alerts'}.
-                </p>
-              ) : (
-                <form
-                  className="footer-news-row"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (newsletterEmail.trim()) {
-                      setNewsletterSubscribed(true);
-                    }
-                  }}
-                >
-                  <input
-                    type="email"
-                    placeholder="you@email.com"
-                    required
-                    value={newsletterEmail}
-                    onChange={(e) => setNewsletterEmail(e.target.value)}
-                  />
-                  <button type="submit">Subscribe →</button>
-                </form>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="bottom">
-          <span>© 2026 LucoHire. All rights reserved.</span>
-          <span className="secure">🔒 Secure &amp; verified</span>
-        </div>
-      </footer>
+      <SiteFooter
+        freelancersEnabled={freelancersEnabled}
+        onLogoClick={() => {
+          setIsResumeCheckOpen(false);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onFindJobs={() => {
+          if (!freelancersEnabled) {
+            setIsJobsSearchOpen(true);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          } else {
+            setIsCandidateRegOpen(true);
+          }
+        }}
+        onCheckResume={() => {
+          setIsResumeCheckOpen(true);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onCreateProfile={() => setIsCandidateRegOpen(true)}
+        onPricing={() => scrollTo('pricingSection')}
+        onPostRequirement={() => setIsRecruiterRegOpen(true)}
+        onFindTalent={() => {
+          if (freelancersEnabled) {
+            setIsFreelancersViewOpen(true);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          } else {
+            setIsRecruiterRegOpen(true);
+          }
+        }}
+      />
 
       {/* AUTH & REGISTRATION MODALS (Linked to account & user actions) */}
       <AuthModal
