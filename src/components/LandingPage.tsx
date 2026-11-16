@@ -1240,13 +1240,14 @@ export default function LandingPage({
               className="price-cta"
               style={{ background: currentPricing.color }}
               onClick={() => {
+                // Guests get the "I have an account / I want to register" popup from App.handleUpgradePlan
+                if (onUpgradePlan) {
+                  onUpgradePlan({ ...currentPricing, role: pricingTab === 'recruiter' ? 'recruiter' : 'candidate' });
+                  return;
+                }
                 const isLoggedIn = !!(currentUser || localStorage.getItem('token') || localStorage.getItem('luco_token'));
                 if (!isLoggedIn) {
                   onOpenRoleChooser();
-                  return;
-                }
-                if (onUpgradePlan) {
-                  onUpgradePlan(currentPricing);
                 }
               }}
             >

@@ -193,14 +193,15 @@ export default function App() {
         if (match) priceNum = Number(match[0].replace(/,/g, ''));
       }
 
-      const planTitle = plan?.name || (plan?.badge ? `Paid (${plan.badge})` : (pricingTab === 'recruiter' ? 'Recruiter Pro' : 'Freelancer Verified'));
+      const planRole = plan?.role || userRole || (pricingTab === 'recruiter' ? 'recruiter' : 'candidate');
+      const planTitle = plan?.name || (plan?.badge ? `Paid (${plan.badge})` : (planRole === 'recruiter' ? 'Recruiter Pro' : 'Freelancer Verified'));
 
       // 3. Create order from backend
       const orderData = await createPaymentOrder({
         planId: plan?.id || 'verified',
         planName: planTitle,
         amount: priceNum,
-        role: userRole || (pricingTab === 'recruiter' ? 'recruiter' : 'candidate'),
+        role: planRole,
         userEmail: currentUser?.email
       });
 
@@ -541,7 +542,7 @@ export default function App() {
   const planChoiceModalEl = (
     <PlanChoiceModal
       isOpen={!!planChoice}
-      planName={planChoice?.name || (planChoice?.badge ? `Paid (${planChoice.badge})` : (pricingTab === 'recruiter' ? 'Recruiter Pro' : 'Freelancer Verified'))}
+      planName={planChoice?.name || (planChoice?.badge ? `Paid (${planChoice.badge})` : ((planChoice?.role || pricingTab) === 'recruiter' ? 'Recruiter Pro' : 'Freelancer Verified'))}
       priceLabel={planChoice?.premAmt ? `${planChoice.premAmt}${planChoice.premUnit || ''}` : (planChoice?.price ? String(planChoice.price) : undefined)}
       loading={isPaymentLoading}
       onChoose={(intent) => handleUpgradePlan(planChoice, intent)}
