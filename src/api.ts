@@ -759,6 +759,78 @@ export const adminUploadImage = async (file: File | Blob): Promise<string> => {
   return data.url as string;
 };
 
+// 8. Contact page (form, details, map, admin inbox)
+export interface ContactInfo {
+  email: string;
+  phone: string;
+  whatsapp: string;
+  address: string;
+  hours: string;
+  map_query: string;
+}
+
+export interface ContactMessage {
+  id: number;
+  name: string;
+  email: string;
+  mobile: string | null;
+  topic: string;
+  message: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export const fetchContactInfo = async (): Promise<{ info: ContactInfo; topics: string[] } | null> => {
+  try {
+    const res = await fetch(`${API_URL}/contact/info`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.info ? { info: data.info, topics: data.topics || [] } : null;
+  } catch {
+    return null;
+  }
+};
+
+export const submitContactForm = async (payload: { name: string; email: string; mobile?: string; topic: string; message: string; website?: string }): Promise<string> => {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/contact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error('Cannot reach server. Please try again.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Could not send your message');
+  return data.message || 'Thanks! Your message has been sent.';
+};
+
+export const adminSaveContactInfo = async (info: ContactInfo): Promise<ContactInfo> => {
+  const res = await fetch(`${API_URL}/admin/contact/info`, { method: 'PUT', headers: authHeaders(), body: JSON.stringify(info) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save');
+  return data.info;
+};
+
+export const adminFetchContactMessages = async (): Promise<ContactMessage[]> => {
+  const res = await fetch(`${API_URL}/admin/contact/messages`, { headers: authHeaders() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load messages');
+  return data.messages || [];
+};
+
+export const adminMarkContactMessage = async (id: number, isRead: boolean): Promise<void> => {
+  const res = await fetch(`${API_URL}/admin/contact/messages/${id}`, { method: 'PATCH', headers: authHeaders(), body: JSON.stringify({ is_read: isRead }) });
+  if (!res.ok) throw new Error('Failed to update message');
+};
+
+export const adminDeleteContactMessage = async (id: number): Promise<void> => {
+  const res = await fetch(`${API_URL}/admin/contact/messages/${id}`, { method: 'DELETE', headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to delete message');
+};
+
 // 5. Razorpay Payment Gateway APIs
 export interface CreateOrderParams {
   planId?: string | number;

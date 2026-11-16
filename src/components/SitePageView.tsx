@@ -4,6 +4,7 @@ import { getDefaultPage } from '../utils/sitePages';
 import { sanitizeRich, toHtml } from '../utils/richText';
 import SiteHeader, { SiteNavActions } from './SiteHeader';
 import SiteFooter, { SiteFooterProps } from './SiteFooter';
+import ContactSection from './ContactSection';
 import './RichContent.css';
 
 interface SitePageViewProps {
@@ -81,6 +82,9 @@ export default function SitePageView({ slug, freelancersEnabled, currentUser, na
             <p style={{ color: '#767B8A', margin: 0 }}>This page could not be found.</p>
           )}
         </article>
+
+        {/* Contact Us: form + details + Google Map below the page content */}
+        {slug === 'contact-us' && <ContactSection />}
       </main>
 
       <SiteFooter freelancersEnabled={freelancersEnabled} {...footerActions} />

@@ -93,6 +93,18 @@ export async function initSchema() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
+    CREATE TABLE IF NOT EXISTS contact_messages (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      mobile TEXT,
+      topic TEXT NOT NULL DEFAULT 'General',
+      message TEXT NOT NULL,
+      ip TEXT,
+      is_read BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
     -- Ensure all existing paid users have auto_renew active (unless explicitly disabled) and a valid plan_expires_at
     UPDATE candidates 
     SET auto_renew = TRUE 

@@ -32,6 +32,13 @@ import {
 import { asyncHandler, requireAdmin } from '../middleware/auth.js';
 import { listPages, savePage, resetPage } from '../controllers/pageController.js';
 import { uploadPageImage } from '../controllers/uploadController.js';
+import {
+  getContactInfo,
+  updateContactInfo,
+  listContactMessages,
+  markContactMessage,
+  deleteContactMessage,
+} from '../controllers/contactController.js';
 
 const router = Router();
 
@@ -73,6 +80,13 @@ router.get('/pages', requireAdmin, asyncHandler(listPages));
 router.put('/pages/:slug', requireAdmin, asyncHandler(savePage));
 router.delete('/pages/:slug', requireAdmin, asyncHandler(resetPage));
 router.post('/uploads/image', requireAdmin, asyncHandler(uploadPageImage));
+
+// Contact page: details/map settings + inbox of messages from the contact form
+router.get('/contact/info', requireAdmin, asyncHandler(getContactInfo));
+router.put('/contact/info', requireAdmin, asyncHandler(updateContactInfo));
+router.get('/contact/messages', requireAdmin, asyncHandler(listContactMessages));
+router.patch('/contact/messages/:id', requireAdmin, asyncHandler(markContactMessage));
+router.delete('/contact/messages/:id', requireAdmin, asyncHandler(deleteContactMessage));
 
 // Subscriptions & Payment Transactions
 router.get('/subscriptions', requireAdmin, asyncHandler(getAllSubscriptions));
