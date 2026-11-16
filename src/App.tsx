@@ -89,6 +89,7 @@ const PRICING = {
 
 export default function App() {
   const [pricingTab, setPricingTab] = useState<'freelancer' | 'recruiter'>('freelancer');
+  const [targetPricingTab, setTargetPricingTab] = useState<'candidate' | 'recruiter' | 'freelancer' | null>(null);
   const [activeFilter, setActiveFilter] = useState('all');
   const [searchInputVal, setSearchInputVal] = useState('');
   const [suggestVisible, setSuggestVisible] = useState(false);
@@ -615,21 +616,38 @@ export default function App() {
           onCheckResume: () => leaveSitePage(() => setIsResumeCheckOpen(true)),
           onCreateProfile: () => leaveSitePage(() => setIsCandidateRegOpen(true)),
           onPricing: () => leaveSitePage(() => scrollTo('pricingSection')),
-          onPostRequirement: () => leaveSitePage(() => setIsRecruiterRegOpen(true)),
+          onCandidatePricing: () => leaveSitePage(() => {
+            setTargetPricingTab(freelancersEnabled ? 'freelancer' : 'candidate');
+            setTimeout(() => performScroll('pricingSection'), 80);
+          }),
+          onRecruiterPricing: () => leaveSitePage(() => {
+            setTargetPricingTab('recruiter');
+            setTimeout(() => performScroll('pricingSection'), 80);
+          }),
+          onPostRequirement: () => leaveSitePage(() => {
+            if (currentUser && userRole === 'recruiter') {
+              setCandidateData(currentUser);
+              setIsEmployerDashboardOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            } else {
+              setIsRecruiterRegOpen(true);
+            }
+          }),
           onFindTalent: () => leaveSitePage(() => {
-            if (freelancersEnabled) setIsFreelancersViewOpen(true);
-            else setIsRecruiterRegOpen(true);
+            setIsFreelancersViewOpen(true);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
           }),
         }}
       />
     );
   }
 
-  // If user clicked "Find Freelancer", open the exact FreelancersView
+  // If user clicked "Find Freelancer" / "Find Candidates", open the exact FreelancersView
   if (isFreelancersViewOpen) {
     return (
       <>
         <FreelancersView
+          freelancersEnabled={freelancersEnabled}
           onBack={() => {
             setIsFreelancersViewOpen(false);
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1629,6 +1647,7 @@ export default function App() {
           }}
           currentUser={currentUser}
           onUpgradePlan={handleUpgradePlan}
+          targetPricingTab={targetPricingTab}
         />
       )}
 
@@ -1674,14 +1693,26 @@ export default function App() {
         }}
         onCreateProfile={() => setIsCandidateRegOpen(true)}
         onPricing={() => scrollTo('pricingSection')}
-        onPostRequirement={() => setIsRecruiterRegOpen(true)}
-        onFindTalent={() => {
-          if (freelancersEnabled) {
-            setIsFreelancersViewOpen(true);
+        onCandidatePricing={() => {
+          setTargetPricingTab(freelancersEnabled ? 'freelancer' : 'candidate');
+          scrollTo('pricingSection');
+        }}
+        onRecruiterPricing={() => {
+          setTargetPricingTab('recruiter');
+          scrollTo('pricingSection');
+        }}
+        onPostRequirement={() => {
+          if (currentUser && userRole === 'recruiter') {
+            setCandidateData(currentUser);
+            setIsEmployerDashboardOpen(true);
             window.scrollTo({ top: 0, behavior: 'smooth' });
           } else {
             setIsRecruiterRegOpen(true);
           }
+        }}
+        onFindTalent={() => {
+          setIsFreelancersViewOpen(true);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
       />
 

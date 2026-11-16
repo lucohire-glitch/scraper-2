@@ -13,6 +13,7 @@ interface LandingPageProps {
   currentUser?: any;
   onUpgradePlan?: (plan: any) => void;
   freelancersEnabled?: boolean;
+  targetPricingTab?: 'freelancer' | 'recruiter' | 'candidate' | null;
 }
 
 export default function LandingPage({
@@ -23,6 +24,7 @@ export default function LandingPage({
   currentUser,
   onUpgradePlan,
   freelancersEnabled: propFreelancersEnabled,
+  targetPricingTab,
 }: LandingPageProps) {
   const [localFreelancersEnabled, setLocalFreelancersEnabled] = useState<boolean>(() => {
     const cached = typeof window !== 'undefined' ? localStorage.getItem('luco_freelancers_enabled') : null;
@@ -45,6 +47,12 @@ export default function LandingPage({
       setPricingTab('freelancer');
     }
   }, [freelancersEnabled]);
+
+  useEffect(() => {
+    if (targetPricingTab) {
+      setPricingTab(targetPricingTab);
+    }
+  }, [targetPricingTab]);
   const [dbPlans, setDbPlans] = useState<PlanItem[]>([]);
   const [activeFrlFilter, setActiveFrlFilter] = useState('all');
   const [likedIds, setLikedIds] = useState<Set<number>>(new Set());

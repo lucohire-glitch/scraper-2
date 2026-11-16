@@ -9,6 +9,8 @@ export interface SiteFooterProps {
   onCheckResume: () => void;
   onCreateProfile: () => void;
   onPricing: () => void;
+  onCandidatePricing?: () => void;
+  onRecruiterPricing?: () => void;
   onPostRequirement: () => void;
   onFindTalent: () => void;
 }
@@ -21,6 +23,8 @@ export default function SiteFooter({
   onCheckResume,
   onCreateProfile,
   onPricing,
+  onCandidatePricing,
+  onRecruiterPricing,
   onPostRequirement,
   onFindTalent,
 }: SiteFooterProps) {
@@ -75,14 +79,18 @@ export default function SiteFooter({
               )}
               <a href="#profile" onClick={act(onCreateProfile)}>Create Your Profile</a>
               <a href={pageHref('career-tips')}>{freelancersEnabled ? 'Freelancing Tips' : 'Career Tips'}</a>
-              <a href="#pricing" onClick={act(onPricing)}>Pricing</a>
+              <a href="#pricing-candidate" onClick={act(onCandidatePricing || onPricing)}>
+                {freelancersEnabled ? 'Freelancer Plans' : 'Candidate Plans'}
+              </a>
               <a href={pageHref('help-center')}>Help Center</a>
             </div>
             <div className="footer-col">
               <h5>For Clients &amp; Recruiters</h5>
               <a href="#post" onClick={act(onPostRequirement)}>Post a Requirement</a>
               <a href="#find" onClick={act(onFindTalent)}>{freelancersEnabled ? 'Find Freelancers' : 'Find Candidates'}</a>
-              <a href="#pricing" onClick={act(onPricing)}>Pricing</a>
+              <a href="#pricing-recruiter" onClick={act(onRecruiterPricing || onPricing)}>
+                {freelancersEnabled ? 'Client Plans' : 'Recruiter Plans'}
+              </a>
               <a href={pageHref('resources')}>Resources</a>
             </div>
             <div className="footer-col">

@@ -195,6 +195,7 @@ interface FreelancersViewProps {
   onGoToSection: (sectionId: string) => void;
   onOpenRoleChooser?: () => void;
   initialCategory?: string;
+  freelancersEnabled?: boolean;
 }
 
 export default function FreelancersView({
@@ -202,7 +203,8 @@ export default function FreelancersView({
   onOpenAuth,
   onGoToSection,
   onOpenRoleChooser,
-  initialCategory = 'all'
+  initialCategory = 'all',
+  freelancersEnabled = false,
 }: FreelancersViewProps) {
   const [q, setQ] = useState('');
   const [cat, setCat] = useState(initialCategory);
@@ -497,7 +499,9 @@ export default function FreelancersView({
           </div>
 
           <nav className="header-desktop-nav" style={{ gap: '6px' }}>
-            <a href="#freelancers" onClick={(e) => { e.preventDefault(); onBack(); setTimeout(() => onGoToSection('freelancerSection'), 100); }}>Freelancers</a>
+            <a href="#freelancers" onClick={(e) => { e.preventDefault(); onBack(); setTimeout(() => onGoToSection('freelancerSection'), 100); }}>
+              {freelancersEnabled ? 'Freelancers' : 'Candidates'}
+            </a>
             <a href="#howItWorks" onClick={(e) => { e.preventDefault(); onBack(); setTimeout(() => onGoToSection('howItWorksSection'), 100); }}>How it works</a>
             <a href="#oneFlow" onClick={(e) => { e.preventDefault(); onBack(); setTimeout(() => onGoToSection('oneFlowSection'), 100); }}>Job-ready path</a>
             <a href="#pricing" onClick={(e) => { e.preventDefault(); onBack(); setTimeout(() => onGoToSection('pricingSection'), 100); }}>Free vs Paid</a>
@@ -514,8 +518,12 @@ export default function FreelancersView({
 
       {/* PAGE TITLE */}
       <section className="pg-head">
-          <h1>Freelancers on LucoHire</h1>
-          <p>Browse 6,200+ verified freelancers. Narrow down by skill, city, budget and availability — then message the first 4 free.</p>
+          <h1>{freelancersEnabled ? 'Freelancers on LucoHire' : 'Candidates on LucoHire'}</h1>
+          <p>
+            {freelancersEnabled
+              ? 'Browse 6,200+ verified freelancers. Narrow down by skill, city, budget and availability — then message the first 4 free.'
+              : 'Browse 6,200+ verified candidates across software engineering, design, marketing, and operations — connect and hire directly.'}
+          </p>
         </section>
 
         {/* SMART FILTERS */}
@@ -537,7 +545,9 @@ export default function FreelancersView({
                   setShownCount(PAGE_SIZE);
                 }}
                 onFocus={() => setIsSuggestOpen(true)}
-                placeholder="Search company, job title, skill, or location (e.g. Accenture, React developer, Pune)..."
+                placeholder={freelancersEnabled
+                  ? "Search company, job title, skill, or location (e.g. Accenture, React developer, Pune)..."
+                  : "Search candidate title, skill, or location (e.g. React Developer, UI/UX Designer, Noida)..."}
                 autoComplete="off"
               />
               {q && (
@@ -724,7 +734,7 @@ export default function FreelancersView({
           {/* Results Bar */}
           <div className="res-bar">
             <div className="res-count">
-              Showing <b>{Math.min(shownCount, filteredList.length)}</b> of <b>{filteredList.length}</b> matching {totalCount > 12 ? 'openings' : 'freelancers'} <span style={{ opacity: 0.7 }}>· {totalCount > 12 ? `${totalCount}+` : '6,200+'} on LucoHire</span>
+              Showing <b>{Math.min(shownCount, filteredList.length)}</b> of <b>{filteredList.length}</b> matching {freelancersEnabled ? 'freelancers' : 'candidates'} <span style={{ opacity: 0.7 }}>· {totalCount > 12 ? `${totalCount}+` : '6,200+'} on LucoHire</span>
             </div>
 
             <div className="res-sort">
@@ -870,7 +880,7 @@ export default function FreelancersView({
           ) : (
             <div className="no-res">
               <div className="big">🔍</div>
-              <h3>No freelancers match these filters</h3>
+              <h3>{freelancersEnabled ? 'No freelancers match these filters' : 'No candidates match these filters'}</h3>
               <p>Try removing a filter or searching a broader skill.</p>
               <button onClick={resetAllFilters}>Clear all filters</button>
             </div>
@@ -880,7 +890,7 @@ export default function FreelancersView({
           {remainingCount > 0 && (
             <div className="load-more">
               <button onClick={() => setShownCount(prev => prev + PAGE_SIZE)}>
-                Load {Math.min(PAGE_SIZE, remainingCount)} more freelancers
+                Load {Math.min(PAGE_SIZE, remainingCount)} more {freelancersEnabled ? 'freelancers' : 'candidates'}
               </button>
             </div>
           )}
@@ -900,23 +910,33 @@ export default function FreelancersView({
               </div>
             </div>
             <p className="ftag">
-              India's AI-assisted freelance marketplace to hire verified freelancers online and find freelance jobs that actually pay — fair distribution, WhatsApp-first support.
+              {freelancersEnabled
+                ? "India's AI-assisted freelance marketplace to hire verified freelancers online and find freelance jobs that actually pay — fair distribution, WhatsApp-first support."
+                : "India's AI-assisted hiring & career platform to find top jobs, check ATS resumes, and hire verified candidates — WhatsApp-first support."}
             </p>
           </div>
 
           <div className="footer-links-side">
             <div className="footer-cols">
               <div className="footer-col">
-                <h5>For Freelancers</h5>
-                <a href="#jobs" onClick={(e) => { e.preventDefault(); onBack(); onOpenRoleChooser?.(); }}>Find Freelance Jobs</a>
+                <h5>{freelancersEnabled ? 'For Freelancers' : 'For Candidates'}</h5>
+                <a href="#jobs" onClick={(e) => { e.preventDefault(); onBack(); onOpenRoleChooser?.(); }}>
+                  {freelancersEnabled ? 'Find Freelance Jobs' : 'Find Jobs'}
+                </a>
                 <a href="#profile" onClick={(e) => { e.preventDefault(); onBack(); onOpenRoleChooser?.(); }}>Create Your Profile</a>
-                <a href="#pricing" onClick={(e) => { e.preventDefault(); onBack(); setTimeout(() => onGoToSection('pricingSection'), 100); }}>Pricing</a>
+                <a href="#pricing-candidate" onClick={(e) => { e.preventDefault(); onBack(); setTimeout(() => onGoToSection('pricingSection'), 100); }}>
+                  {freelancersEnabled ? 'Freelancer Plans' : 'Candidate Plans'}
+                </a>
               </div>
               <div className="footer-col">
                 <h5>For Clients &amp; Recruiters</h5>
                 <a href="#post" onClick={(e) => { e.preventDefault(); onBack(); onOpenRoleChooser?.(); }}>Post a Requirement</a>
-                <a href="#find" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Find Freelancers</a>
-                <a href="#pricing" onClick={(e) => { e.preventDefault(); onBack(); setTimeout(() => onGoToSection('pricingSection'), 100); }}>Pricing</a>
+                <a href="#find" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
+                  {freelancersEnabled ? 'Find Freelancers' : 'Find Candidates'}
+                </a>
+                <a href="#pricing-recruiter" onClick={(e) => { e.preventDefault(); onBack(); setTimeout(() => onGoToSection('pricingSection'), 100); }}>
+                  {freelancersEnabled ? 'Client Plans' : 'Recruiter Plans'}
+                </a>
               </div>
             </div>
           </div>
