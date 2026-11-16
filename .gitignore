@@ -11,3 +11,5 @@ coverage/
 
 # Deployment, test and inspection scripts
 *.cjs
+backend/uploads/
+deploy_package.tar.gz

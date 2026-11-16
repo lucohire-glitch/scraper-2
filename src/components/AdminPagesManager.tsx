@@ -1,65 +1,88 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FileText, Save, RotateCcw, ExternalLink, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { adminFetchSitePages, adminSaveSitePage, adminResetSitePage, SitePageRecord } from '../api';
 import { SITE_PAGES, getDefaultPage, pageHref } from '../utils/sitePages';
+import { toHtml } from '../utils/richText';
+import RichTextEditor from './RichTextEditor';
 
 /**
  * Admin → Footer Pages
- * One editor for every footer / service page (Career Tips, Help Center, Resources, About, Privacy,
- * Terms, Contact, Refund). Saved content goes live on the website immediately.
+ * One visual (Word-like) editor for every footer / service page. Saved content goes live immediately.
  */
 export default function AdminPagesManager() {
   const [saved, setSaved] = useState<Record<string, SitePageRecord>>({});
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<string>(SITE_PAGES[0].slug);
+
   const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
+  const [html, setHtml] = useState('');          // latest editor content
+  const [initialHtml, setInitialHtml] = useState(''); // what the editor was mounted with
+  const [initialTitle, setInitialTitle] = useState('');
+  const [edited, setEdited] = useState(false);   // user changed the body
+  const [editorKey, setEditorKey] = useState(0); // bump to remount the editor with fresh content
+  const [uploading, setUploading] = useState(false);
+
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
 
-  const loadAll = async () => {
-    setLoading(true);
-    try {
-      const rows = await adminFetchSitePages();
-      const map: Record<string, SitePageRecord> = {};
-      rows.forEach((r) => { map[r.slug] = r; });
-      setSaved(map);
-    } catch (e: any) {
-      setNotice({ type: 'error', text: e.message || 'Could not load pages' });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { loadAll(); }, []);
-
-  // Load the selected page into the editor: saved version if it exists, otherwise the default text
-  useEffect(() => {
-    const def = getDefaultPage(selected);
-    const s = saved[selected];
-    setTitle(s ? s.title : def?.title || '');
-    setContent(s ? s.content : def?.content || '');
-  }, [selected, saved]);
-
-  const isCustom = !!saved[selected];
-  const original = useMemo(() => {
-    const def = getDefaultPage(selected);
-    const s = saved[selected];
-    return { title: s ? s.title : def?.title || '', content: s ? s.content : def?.content || '' };
-  }, [selected, saved]);
-  const dirty = title !== original.title || content !== original.content;
-
   const flash = (type: 'ok' | 'error', text: string) => {
     setNotice({ type, text });
-    setTimeout(() => setNotice(null), 3500);
+    setTimeout(() => setNotice(null), 4000);
+  };
+
+  const loadPageIntoEditor = (slug: string, map: Record<string, SitePageRecord>) => {
+    const def = getDefaultPage(slug);
+    const s = map[slug];
+    const t = s ? s.title : def?.title || '';
+    const h = toHtml(s ? s.content : def?.content || '');
+    setTitle(t);
+    setInitialTitle(t);
+    setHtml(h);
+    setInitialHtml(h);
+    setEdited(false);
+    setEditorKey((k) => k + 1);
+  };
+
+  useEffect(() => {
+    (async () => {
+      setLoading(true);
+      try {
+        const rows = await adminFetchSitePages();
+        const map: Record<string, SitePageRecord> = {};
+        rows.forEach((r) => { map[r.slug] = r; });
+        setSaved(map);
+        loadPageIntoEditor(selected, map);
+      } catch (e: any) {
+        flash('error', e.message || 'Could not load pages');
+        loadPageIntoEditor(selected, {});
+      } finally {
+        setLoading(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const isCustom = !!saved[selected];
+  const dirty = edited || title !== initialTitle;
+
+  const selectPage = (slug: string) => {
+    if (slug === selected) return;
+    if (dirty && !window.confirm('You have unsaved changes on this page. Switch anyway?')) return;
+    setSelected(slug);
+    loadPageIntoEditor(slug, saved);
   };
 
   const handleSave = async () => {
     if (!title.trim()) return flash('error', 'Title is required.');
+    if (uploading || html.includes('data:image/')) return flash('error', 'Images are still uploading. Please wait a moment and save again.');
     setBusy(true);
     try {
-      const rec = await adminSaveSitePage(selected, { title: title.trim(), content });
-      setSaved((prev) => ({ ...prev, [selected]: rec }));
+      const rec = await adminSaveSitePage(selected, { title: title.trim(), content: html });
+      const next = { ...saved, [selected]: rec };
+      setSaved(next);
+      setInitialTitle(rec.title);
+      setInitialHtml(html);
+      setEdited(false);
       flash('ok', 'Saved. This page is now live on the website.');
     } catch (e: any) {
       flash('error', e.message || 'Could not save page');
@@ -70,15 +93,14 @@ export default function AdminPagesManager() {
 
   const handleReset = async () => {
     if (!isCustom) return;
-    if (!window.confirm('Reset this page to the default content? Your custom text will be removed.')) return;
+    if (!window.confirm('Reset this page to the default content? Your custom content will be removed.')) return;
     setBusy(true);
     try {
       await adminResetSitePage(selected);
-      setSaved((prev) => {
-        const next = { ...prev };
-        delete next[selected];
-        return next;
-      });
+      const next = { ...saved };
+      delete next[selected];
+      setSaved(next);
+      loadPageIntoEditor(selected, next);
       flash('ok', 'Page reset to default content.');
     } catch (e: any) {
       flash('error', e.message || 'Could not reset page');
@@ -87,17 +109,7 @@ export default function AdminPagesManager() {
     }
   };
 
-  const selectPage = (slug: string) => {
-    if (slug === selected) return;
-    if (dirty && !window.confirm('You have unsaved changes on this page. Switch anyway?')) return;
-    setSelected(slug);
-  };
-
-  const field: React.CSSProperties = {
-    width: '100%', boxSizing: 'border-box', border: '1.4px solid #E6E3F7', borderRadius: 11,
-    background: '#FBFAFE', padding: '12px 14px', fontSize: 14.5, color: '#181B24', outline: 'none',
-    fontFamily: "'Inter', sans-serif",
-  };
+  const canSave = !busy && dirty && !uploading;
 
   return (
     <div className="admin-plans-container">
@@ -108,7 +120,7 @@ export default function AdminPagesManager() {
             Website Content
           </div>
           <h2>Footer Pages</h2>
-          <p>Edit the content of every footer / service page. Changes go live on the website as soon as you save.</p>
+          <p>Edit every footer / service page like a document: fonts, sizes, colors, lists, links and images (paste or drag &amp; drop). Changes go live as soon as you save.</p>
         </div>
       </div>
 
@@ -128,7 +140,7 @@ export default function AdminPagesManager() {
 
       <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         {/* Page list */}
-        <div style={{ flex: '1 1 230px', maxWidth: 300, background: '#fff', border: '1px solid #E6E3F7', borderRadius: 14, padding: 8 }}>
+        <div style={{ flex: '1 1 220px', maxWidth: 280, background: '#fff', border: '1px solid #E6E3F7', borderRadius: 14, padding: 8 }}>
           {SITE_PAGES.map((p) => {
             const active = p.slug === selected;
             const custom = !!saved[p.slug];
@@ -157,7 +169,7 @@ export default function AdminPagesManager() {
         </div>
 
         {/* Editor */}
-        <div style={{ flex: '3 1 420px', minWidth: 0, background: '#fff', border: '1px solid #E6E3F7', borderRadius: 14, padding: 18 }}>
+        <div style={{ flex: '3 1 480px', minWidth: 0, background: '#fff', border: '1px solid #E6E3F7', borderRadius: 14, padding: 18 }}>
           {loading ? (
             <p style={{ color: '#767B8A', margin: 0 }}>Loading…</p>
           ) : (
@@ -168,34 +180,36 @@ export default function AdminPagesManager() {
                 value={title}
                 maxLength={150}
                 onChange={(e) => setTitle(e.target.value)}
-                style={{ ...field, marginBottom: 14 }}
+                style={{
+                  width: '100%', boxSizing: 'border-box', border: '1.4px solid #E6E3F7', borderRadius: 11, background: '#FBFAFE',
+                  padding: '12px 14px', fontSize: 14.5, color: '#181B24', outline: 'none', marginBottom: 14, fontFamily: "'Inter', sans-serif",
+                }}
               />
 
-              <label htmlFor="page-content" style={{ fontSize: 12.5, fontWeight: 600, color: '#181B24', display: 'block', marginBottom: 6 }}>Page content</label>
-              <textarea
-                id="page-content"
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                rows={20}
-                style={{ ...field, resize: 'vertical', lineHeight: 1.6, fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 13.5 }}
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: '#181B24', display: 'block', marginBottom: 6 }}>Page content</span>
+              <RichTextEditor
+                key={`${selected}-${editorKey}`}
+                initialHtml={initialHtml}
+                onChange={(h) => { setHtml(h); setEdited(true); }}
+                onBusyChange={setUploading}
+                onError={(m) => flash('error', m)}
               />
               <p style={{ margin: '8px 0 14px', fontSize: 12.5, color: '#767B8A', lineHeight: 1.6 }}>
-                Formatting: <code># Heading</code>, <code>## Sub heading</code>, <code>- bullet point</code>, blank line for a new paragraph,
-                <code> **bold**</code>, <code>[link text](https://example.com)</code>. HTML is not allowed.
+                Tip: paste text from Word / Google Docs and its formatting is kept. Paste or drag &amp; drop images straight into the editor (PNG, JPG, GIF, WEBP up to 5 MB).
               </p>
 
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                 <button
                   type="button"
                   onClick={handleSave}
-                  disabled={busy || !dirty}
+                  disabled={!canSave}
                   style={{
                     display: 'inline-flex', alignItems: 'center', gap: 7, border: 'none', borderRadius: 11, padding: '11px 18px',
-                    fontWeight: 700, fontSize: 14, color: '#fff', cursor: busy || !dirty ? 'not-allowed' : 'pointer',
-                    background: busy || !dirty ? '#B7B3D6' : 'linear-gradient(135deg, #1B4FE0 0%, #5B21D6 100%)',
+                    fontWeight: 700, fontSize: 14, color: '#fff', cursor: canSave ? 'pointer' : 'not-allowed',
+                    background: canSave ? 'linear-gradient(135deg, #1B4FE0 0%, #5B21D6 100%)' : '#B7B3D6',
                   }}
                 >
-                  <Save size={15} /> {busy ? 'Saving…' : 'Save & publish'}
+                  <Save size={15} /> {busy ? 'Saving…' : uploading ? 'Uploading image…' : 'Save & publish'}
                 </button>
                 <button
                   type="button"

@@ -12,6 +12,7 @@ import paymentRoutes from './routes/paymentRoutes.js';
 import pageRoutes from './routes/pageRoutes.js';
 import { errorHandler } from './middleware/auth.js';
 import { getSiteSettings } from './controllers/adminController.js';
+import { serveUploadedImage } from './controllers/uploadController.js';
 
 const app = express();
 app.use(cors({ origin: true, credentials: true }));
@@ -27,6 +28,8 @@ app.get('/api/health', (_req, res) => {
   }
 });
 app.get('/api/settings', getSiteSettings);
+// Admin-uploaded images for footer pages (images only, served with fixed image content-type)
+app.get('/api/uploads/pages/:id', serveUploadedImage);
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/plans', planRoutes);

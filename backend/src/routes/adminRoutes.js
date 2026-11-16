@@ -31,6 +31,7 @@ import {
 } from '../controllers/resumeSkillController.js';
 import { asyncHandler, requireAdmin } from '../middleware/auth.js';
 import { listPages, savePage, resetPage } from '../controllers/pageController.js';
+import { uploadPageImage } from '../controllers/uploadController.js';
 
 const router = Router();
 
@@ -71,6 +72,7 @@ router.put('/settings', requireAdmin, asyncHandler(updateSiteSettings));
 router.get('/pages', requireAdmin, asyncHandler(listPages));
 router.put('/pages/:slug', requireAdmin, asyncHandler(savePage));
 router.delete('/pages/:slug', requireAdmin, asyncHandler(resetPage));
+router.post('/uploads/image', requireAdmin, asyncHandler(uploadPageImage));
 
 // Subscriptions & Payment Transactions
 router.get('/subscriptions', requireAdmin, asyncHandler(getAllSubscriptions));

@@ -741,6 +741,24 @@ export const adminResetSitePage = async (slug: string): Promise<void> => {
   if (!res.ok) throw new Error(data.error || 'Failed to reset page');
 };
 
+/** Admin: upload an image (pasted / dropped / chosen) and get a permanent URL back */
+export const adminUploadImage = async (file: File | Blob): Promise<string> => {
+  const dataUrl: string = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read the image'));
+    reader.readAsDataURL(file);
+  });
+  const res = await fetch(`${API_URL}/admin/uploads/image`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ data: dataUrl }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.url) throw new Error(data.error || 'Image upload failed');
+  return data.url as string;
+};
+
 // 5. Razorpay Payment Gateway APIs
 export interface CreateOrderParams {
   planId?: string | number;

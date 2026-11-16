@@ -13,7 +13,7 @@ export const PAGE_SLUGS = [
 ];
 
 const MAX_TITLE = 150;
-const MAX_CONTENT = 60000;
+const MAX_CONTENT = 300000;
 
 const validSlug = (slug) => PAGE_SLUGS.includes(String(slug || ''));
 

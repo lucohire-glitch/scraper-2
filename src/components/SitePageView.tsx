@@ -1,102 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import LucoLogo from './LucoLogo';
 import { fetchSitePage } from '../api';
 import { SITE_PAGES, getDefaultPage, pageHref } from '../utils/sitePages';
+import { sanitizeRich, toHtml } from '../utils/richText';
+import './RichContent.css';
 
 interface SitePageViewProps {
   slug: string;
   onBack: () => void;
-}
-
-/** Only http(s), mailto and tel links are allowed. Anything else is rendered as plain text. */
-const safeHref = (href: string): string | null => {
-  const h = href.trim();
-  return /^(https?:\/\/|mailto:|tel:)/i.test(h) ? h : null;
-};
-
-/** Inline formatting: **bold** and [label](url). Returns React nodes only (no raw HTML => no XSS). */
-function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
-  const nodes: React.ReactNode[] = [];
-  const re = /\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  let i = 0;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > last) nodes.push(text.slice(last, m.index));
-    if (m[1] !== undefined) {
-      nodes.push(<strong key={`${keyPrefix}-b${i}`}>{m[1]}</strong>);
-    } else {
-      const href = safeHref(m[3]);
-      nodes.push(
-        href ? (
-          <a key={`${keyPrefix}-a${i}`} href={href} target="_blank" rel="noopener noreferrer" style={{ color: '#5B21D6', fontWeight: 600 }}>
-            {m[2]}
-          </a>
-        ) : (
-          m[0]
-        )
-      );
-    }
-    last = m.index + m[0].length;
-    i++;
-  }
-  if (last < text.length) nodes.push(text.slice(last));
-  return nodes;
-}
-
-function renderContent(content: string): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
-  const lines = content.replace(/\r\n/g, '\n').split('\n');
-  let para: string[] = [];
-  let bullets: string[] = [];
-  let k = 0;
-
-  const flushPara = () => {
-    if (para.length) {
-      out.push(
-        <p key={`p${k++}`} style={{ margin: '0 0 14px', lineHeight: 1.75, color: '#3A3F4E', fontSize: 15.5 }}>
-          {renderInline(para.join(' '), `p${k}`)}
-        </p>
-      );
-      para = [];
-    }
-  };
-  const flushBullets = () => {
-    if (bullets.length) {
-      out.push(
-        <ul key={`u${k++}`} style={{ margin: '0 0 16px', paddingLeft: 22, color: '#3A3F4E', fontSize: 15.5, lineHeight: 1.75 }}>
-          {bullets.map((b, idx) => (
-            <li key={idx} style={{ marginBottom: 4 }}>{renderInline(b, `u${k}-${idx}`)}</li>
-          ))}
-        </ul>
-      );
-      bullets = [];
-    }
-  };
-
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) { flushPara(); flushBullets(); continue; }
-    if (line.startsWith('### ')) {
-      flushPara(); flushBullets();
-      out.push(<h4 key={`h${k++}`} style={{ margin: '18px 0 8px', fontSize: 16, color: '#181B24' }}>{renderInline(line.slice(4), `h${k}`)}</h4>);
-    } else if (line.startsWith('## ')) {
-      flushPara(); flushBullets();
-      out.push(<h3 key={`h${k++}`} style={{ margin: '26px 0 10px', fontSize: 19, color: '#181B24', fontFamily: "'Fraunces', serif" }}>{renderInline(line.slice(3), `h${k}`)}</h3>);
-    } else if (line.startsWith('# ')) {
-      flushPara(); flushBullets();
-      out.push(<h2 key={`h${k++}`} style={{ margin: '28px 0 12px', fontSize: 22, color: '#181B24', fontFamily: "'Fraunces', serif" }}>{renderInline(line.slice(2), `h${k}`)}</h2>);
-    } else if (/^[-*•]\s+/.test(line)) {
-      flushPara();
-      bullets.push(line.replace(/^[-*•]\s+/, ''));
-    } else {
-      flushBullets();
-      para.push(line);
-    }
-  }
-  flushPara();
-  flushBullets();
-  return out;
 }
 
 export default function SitePageView({ slug, onBack }: SitePageViewProps) {
@@ -123,6 +34,9 @@ export default function SitePageView({ slug, onBack }: SitePageViewProps) {
     if (page?.title) document.title = `${page.title} – LucoHire`;
     return () => { document.title = previousTitle; };
   }, [page?.title]);
+
+  // Stored HTML (or old plain text) -> converted -> sanitised with an allow-list before it is shown
+  const safeHtml = useMemo(() => (page ? sanitizeRich(toHtml(page.content)) : ''), [page]);
 
   return (
     <div style={{ minHeight: '100vh', background: '#F7F6FC', fontFamily: "'Inter', sans-serif" }}>
@@ -154,7 +68,7 @@ export default function SitePageView({ slug, onBack }: SitePageViewProps) {
                   Last updated {new Date(page.updated_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                 </p>
               )}
-              <div>{renderContent(page.content)}</div>
+              <div className="rich-content" dangerouslySetInnerHTML={{ __html: safeHtml }} />
             </>
           ) : (
             <p style={{ color: '#767B8A', margin: 0 }}>This page could not be found.</p>
