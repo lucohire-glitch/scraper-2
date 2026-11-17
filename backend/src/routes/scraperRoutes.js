@@ -6,6 +6,8 @@ const router = Router();
 
 // Public routes for candidates on LucoHire website
 router.get('/public-jobs', asyncHandler(ScraperController.getPublicJobs));
+router.get('/suggestions', asyncHandler(ScraperController.getSuggestions));
+router.get('/filters', asyncHandler(ScraperController.getDynamicFilters));
 
 // Admin & internal management routes
 router.post('/companies', requireAdmin, asyncHandler(ScraperController.addCompany));

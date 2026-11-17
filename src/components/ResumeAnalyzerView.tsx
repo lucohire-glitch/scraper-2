@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import './ResumeAnalyzerView.css';
 import { jsPDF } from 'jspdf';
-import { getPublicPlans, getCurrentUser, getUserRole, logout } from '../api';
+import { getPublicPlans, getCurrentUser, getUserRole, logout, fetchCreditBalance, UserCreditBalance } from '../api';
 
 export default function ResumeAnalyzerView({
   currentUser: propUser,
@@ -19,6 +19,43 @@ export default function ResumeAnalyzerView({
 }: any) {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [resumePlanPrice, setResumePlanPrice] = useState('₹499');
+  const [creditBalance, setCreditBalance] = useState<UserCreditBalance | null>(null);
+
+  const loadCredits = () => {
+    fetchCreditBalance().then(bal => {
+      if (bal && bal.success) {
+        setCreditBalance(bal);
+      }
+    }).catch(() => {});
+  };
+
+  useEffect(() => {
+    loadCredits();
+    const handleCreditUpdate = (e: any) => {
+      if (e?.detail?.credits_remaining !== undefined) {
+        setCreditBalance(prev => prev ? {
+          ...prev,
+          credits_remaining: e.detail.credits_remaining,
+          credits_total: e.detail.credits_total ?? prev.credits_total,
+        } : {
+          success: true,
+          hasPlan: true,
+          plan: 'Active Plan',
+          credits_remaining: e.detail.credits_remaining,
+          credits_total: e.detail.credits_total ?? 0,
+          credits_used: 0,
+        });
+      } else {
+        loadCredits();
+      }
+    };
+    window.addEventListener('luco_credits_updated', handleCreditUpdate);
+    window.addEventListener('luco_credits_exhausted', loadCredits);
+    return () => {
+      window.removeEventListener('luco_credits_updated', handleCreditUpdate);
+      window.removeEventListener('luco_credits_exhausted', loadCredits);
+    };
+  }, []);
 
   useEffect(() => {
     getPublicPlans('resume').then(res => {
@@ -177,6 +214,7 @@ analyzeBtn.addEventListener('click', () => {
     if (loaderText) loaderText.textContent = steps[0];
 
     let apiData = null;
+    let apiError = null;
     const fetchPromise = (async () => {
       try {
         const jdText = document.getElementById('jdText')?.value || '';
@@ -197,8 +235,20 @@ analyzeBtn.addEventListener('click', () => {
           })
         });
         const data = await res.json();
-        if (data && data.success && data.analysis) {
+        if (res.status === 403 || data?.code === 'CREDITS_EXHAUSTED' || data?.credits_exhausted || (data && !data.success && String(data.error || data.message).toLowerCase().includes('uses are finished'))) {
+          apiError = data.message || data.error || 'Your uses are finished, please upgrade your plan.';
+        } else if (data && data.success && data.analysis) {
           apiData = data.analysis;
+          if (data.credits_remaining !== undefined && data.credits_remaining !== null) {
+            window.dispatchEvent(new CustomEvent('luco_credits_updated', {
+              detail: {
+                credits_remaining: data.credits_remaining,
+                credits_total: data.credits_total
+              }
+            }));
+          }
+        } else if (data && !data.success) {
+          apiError = data.error || data.message || 'Failed to analyze resume';
         }
       } catch(e) {}
     })();
@@ -224,6 +274,15 @@ analyzeBtn.addEventListener('click', () => {
 
       try {
         await fetchPromise;
+
+        if (apiError) {
+          cleanupLoader();
+          window.dispatchEvent(new CustomEvent('luco_credits_exhausted', { detail: { message: apiError } }));
+          alert(apiError);
+          const pricingEl = document.getElementById('pricingSection');
+          if (pricingEl) pricingEl.scrollIntoView({ behavior: 'smooth' });
+          return;
+        }
 
         // 1. Calculate / Apply Score & Tag
         const sc = apiData?.score?.overall || 88;
@@ -1380,6 +1439,26 @@ function applyAiToFullReport(data) {
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              {user && creditBalance && (creditBalance.hasPlan || (creditBalance.credits_total ?? 0) > 0) && (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    background: (creditBalance.credits_remaining ?? 0) > 0 ? '#EEF2FF' : '#FEF2F2',
+                    color: (creditBalance.credits_remaining ?? 0) > 0 ? '#4F46E5' : '#DC2626',
+                    border: `1px solid ${(creditBalance.credits_remaining ?? 0) > 0 ? '#C7D2FE' : '#FCA5A5'}`,
+                    borderRadius: '16px',
+                    padding: '4px 10px',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                  }}
+                  title="Remaining scan attempts"
+                >
+                  <span>🎯</span>
+                  <span>{creditBalance.credits_remaining} attempts left</span>
+                </span>
+              )}
               {user ? (
                 <div style={{ position: 'relative' }}>
                   <button
@@ -1458,9 +1537,18 @@ function applyAiToFullReport(data) {
                             padding: '2px 7px',
                             borderRadius: '4px'
                           }}>
-                            {role === 'recruiter' ? 'Recruiter' : 'Freelancer'}
+                            {role === 'recruiter' ? 'Recruiter' : 'Candidate'}
                           </span>
                         </div>
+
+                        {creditBalance && (creditBalance.hasPlan || (creditBalance.credits_total ?? 0) > 0) && (
+                          <div style={{ padding: '6px 10px', background: '#F8FAFC', borderRadius: '6px', margin: '4px 0 6px', border: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <span style={{ fontSize: '11.5px', color: '#64748B', fontWeight: 600 }}>Attempts left:</span>
+                            <span style={{ fontSize: '12px', fontWeight: 800, color: (creditBalance.credits_remaining ?? 0) > 0 ? '#4F46E5' : '#DC2626' }}>
+                              {creditBalance.credits_remaining} / {creditBalance.credits_total}
+                            </span>
+                          </div>
+                        )}
 
                         <button
                           type="button"
@@ -1634,6 +1722,41 @@ function applyAiToFullReport(data) {
               </div>
 
               <div className="upload-col-bottom" style={{ gridColumn: '1 / -1', width: '100%', marginTop: '24px' }}>
+                {creditBalance && (creditBalance.hasPlan || (creditBalance.credits_total ?? 0) > 0) && (
+                  <div
+                    style={{
+                      marginBottom: '12px',
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      background: (creditBalance.credits_remaining ?? 0) > 0 ? '#EEF2FF' : '#FEF2F2',
+                      border: `1px solid ${(creditBalance.credits_remaining ?? 0) > 0 ? '#C7D2FE' : '#FCA5A5'}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      fontSize: '13px',
+                      flexWrap: 'wrap',
+                      gap: '8px'
+                    }}
+                  >
+                    <span style={{ fontWeight: 600, color: (creditBalance.credits_remaining ?? 0) > 0 ? '#3730A3' : '#991B1B' }}>
+                      🎯 <b>{creditBalance.credits_remaining} attempts remaining</b> {(creditBalance.credits_total ?? 0) > 0 ? `(out of ${creditBalance.credits_total})` : ''}
+                    </span>
+                    {(creditBalance.credits_remaining ?? 0) <= 0 ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontSize: '12px', color: '#DC2626', fontWeight: 600 }}>Your uses are finished, please upgrade your plan.</span>
+                        <button
+                          type="button"
+                          onClick={(e) => { e.preventDefault(); if (onGoToPricing) onGoToPricing(); else (window as any).lucoGoToPricing?.(); }}
+                          style={{ border: 'none', background: '#DC2626', color: '#fff', borderRadius: '6px', padding: '5px 12px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          Upgrade Plan
+                        </button>
+                      </div>
+                    ) : (
+                      <span style={{ fontSize: '11.5px', color: '#6366F1' }}>Auto-decreases on each scan</span>
+                    )}
+                  </div>
+                )}
                 <button className="cta" id="analyzeBtn" disabled>Analyze my resume</button>
                 <p className="trust"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>Private and secure — your resume is never shared</p>
               </div>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { formatJobDescriptionHtml } from '../utils/richText';
 import {
   Globe,
   Search,
@@ -2461,21 +2462,24 @@ export default function AdminScraperView() {
                 </span>
               </div>
 
-              <div style={{
-                background: '#FBFBFE',
-                border: '1px solid #ECEAF9',
-                borderRadius: '12px',
-                padding: '16px 18px',
-                fontSize: '13px',
-                lineHeight: '1.7',
-                color: '#2D3748',
-                whiteSpace: 'pre-wrap',
-                fontFamily: 'inherit',
-                maxHeight: '440px',
-                overflowY: 'auto',
-              }}>
-                {selectedJobModal.description || 'No detailed job description captured for this posting yet.'}
-              </div>
+              <div
+                className="job-desc-rich-body"
+                style={{
+                  background: '#FBFBFE',
+                  border: '1px solid #ECEAF9',
+                  borderRadius: '12px',
+                  padding: '16px 18px',
+                  fontSize: '13px',
+                  lineHeight: '1.7',
+                  color: '#2D3748',
+                  fontFamily: 'inherit',
+                  maxHeight: '440px',
+                  overflowY: 'auto',
+                }}
+                dangerouslySetInnerHTML={{
+                  __html: formatJobDescriptionHtml(selectedJobModal.description || 'No detailed job description captured for this posting yet.')
+                }}
+              />
             </div>
 
             {/* Modal Footer */}

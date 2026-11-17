@@ -107,6 +107,50 @@ export function sanitizeRich(html: string): string {
   });
 }
 
+/**
+ * Format and sanitize job descriptions for display.
+ * Works seamlessly whether the source is rich HTML (from scrapers/ATS), escaped HTML, or markdown/plain text.
+ * Ensures no raw HTML tags (e.g. <h2>, <p>, <ul>) are shown as plain text to the user.
+ */
+export function formatJobDescriptionHtml(content?: string): string {
+  if (!content || !content.trim()) return '';
+  let text = content.trim();
+
+  // If text contains HTML-encoded tags like &lt;h2&gt; or &lt;p&gt;, decode them first
+  if (/&lt;(h[1-6]|p|div|ul|ol|li|span|strong|b|em|br|a)\b/i.test(text)) {
+    text = text
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, '&');
+  }
+
+  // Check if string contains HTML tags
+  const hasHtml = /<([a-z][a-z0-9]*)\b[^>]*>/i.test(text);
+
+  let rawHtml: string;
+  if (hasHtml) {
+    rawHtml = text;
+  } else {
+    // Plain text or markdown: convert line breaks & markdown bullets to HTML
+    rawHtml = mdToHtml(text);
+  }
+
+  ensureHooks();
+  return DOMPurify.sanitize(rawHtml, {
+    ALLOWED_TAGS: [
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+      'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'span', 'mark',
+      'ul', 'ol', 'li', 'blockquote', 'hr', 'a', 'code', 'pre',
+      'div', 'section', 'table', 'thead', 'tbody', 'tr', 'th', 'td'
+    ],
+    ALLOWED_ATTR: ['href', 'target', 'rel', 'src', 'alt', 'title', 'style', 'class', 'width', 'height'],
+    ALLOW_DATA_ATTR: false,
+    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
+  });
+}
+
 /** Fonts offered in the editor (all loaded from Google Fonts in index.html, or built into the browser) */
 export const EDITOR_FONTS: { label: string; value: string }[] = [
   { label: 'Inter', value: "'Inter', sans-serif" },

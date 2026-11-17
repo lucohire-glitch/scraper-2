@@ -116,7 +116,7 @@ export async function verifyPayment(req, res, next) {
       await pool.query(
         `UPDATE payments SET status = 'failed', updated_at = now() WHERE razorpay_order_id = $1`,
         [razorpay_order_id]
-      ).catch(() => {});
+      ).catch(() => { });
 
       return res.status(400).json({ success: false, error: 'Payment signature verification failed' });
     }
@@ -168,29 +168,64 @@ export async function verifyPayment(req, res, next) {
        SET expires_at = $1, updated_at = now()
        WHERE razorpay_order_id = $2`,
       [expiresAt, razorpay_order_id]
-    ).catch(() => {});
+    ).catch(() => { });
+
+    // Determine plan uses from plans table
+    let planUses = 5;
+    let foundPlan = null;
+    const targetPlanId = planId || payment?.plan_id;
+    if (targetPlanId && !isNaN(parseInt(targetPlanId, 10))) {
+      const pRes = await pool.query('SELECT * FROM plans WHERE id = $1', [parseInt(targetPlanId, 10)]).catch(() => ({ rows: [] }));
+      foundPlan = pRes.rows[0];
+    }
+    if (!foundPlan && targetPlan) {
+      const pRes = await pool.query('SELECT * FROM plans WHERE LOWER(name) = LOWER($1) ORDER BY id DESC LIMIT 1', [targetPlan.trim()]).catch(() => ({ rows: [] }));
+      foundPlan = pRes.rows[0];
+    }
+    if (foundPlan && foundPlan.total_uses !== undefined && foundPlan.total_uses !== null) {
+      planUses = Math.max(1, Number(foundPlan.total_uses));
+    } else {
+      const paidPaise = Number(payment?.amount) || 0;
+      const lower = String(targetPlan).toLowerCase();
+      if (paidPaise >= 140000 || lower.includes('premium')) planUses = 30;
+      else if (paidPaise >= 90000 || lower.includes('standard')) planUses = 15;
+      else planUses = 5;
+    }
+
+    // Insert user credit record
+    await pool.query(
+      `INSERT INTO user_credits (user_id, user_email, user_role, plan_id, plan_name, total_credits, used_credits, remaining_credits, payment_id)
+       VALUES ($1, $2, $3, $4, $5, $6, 0, $6, $7)`,
+      [userId || null, userEmail || '', userRole, foundPlan?.id || null, targetPlan, planUses, razorpay_payment_id]
+    ).catch((e) => console.warn('Could not insert user_credits:', e.message));
 
     if (userId) {
       const table = (userRole === 'recruiter') ? 'recruiters' : 'candidates';
       await pool.query(
         `UPDATE ${table} 
-         SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now() 
-         WHERE id = $3`,
-        [targetPlan, expiresAt, userId]
+         SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now(),
+             credits_total = COALESCE(credits_total, 0) + $3,
+             credits_remaining = COALESCE(credits_remaining, 0) + $3
+         WHERE id = $4`,
+        [targetPlan, expiresAt, planUses, userId]
       ).catch((e) => console.warn(`Could not update ${table} is_paid by id:`, e));
     }
     if (userEmail) {
       await pool.query(
         `UPDATE candidates 
-         SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now() 
-         WHERE LOWER(email) = LOWER($3)`,
-        [targetPlan, expiresAt, userEmail]
+         SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now(),
+             credits_total = COALESCE(credits_total, 0) + $3,
+             credits_remaining = COALESCE(credits_remaining, 0) + $3
+         WHERE LOWER(email) = LOWER($4)`,
+        [targetPlan, expiresAt, planUses, userEmail]
       ).catch((e) => console.warn('Could not update candidate is_paid by email:', e));
       await pool.query(
         `UPDATE recruiters 
-         SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now() 
-         WHERE LOWER(email) = LOWER($3)`,
-        [targetPlan, expiresAt, userEmail]
+         SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now(),
+             credits_total = COALESCE(credits_total, 0) + $3,
+             credits_remaining = COALESCE(credits_remaining, 0) + $3
+         WHERE LOWER(email) = LOWER($4)`,
+        [targetPlan, expiresAt, planUses, userEmail]
       ).catch((e) => console.warn('Could not update recruiter is_paid by email:', e));
     }
 
@@ -203,6 +238,7 @@ export async function verifyPayment(req, res, next) {
       expiresAt: expiresAt.toISOString(),
       autoRenew: true,
       daysRemaining: durationDays,
+      credits_added: planUses,
     });
   } catch (err) {
     console.error('[RAZORPAY VERIFY ERROR]', err);
@@ -283,11 +319,40 @@ export async function claimPayment(req, res) {
     if (!lock.rows.length) {
       return res.status(409).json({ success: false, error: 'This payment is already linked to another account.' });
     }
+    // Determine plan uses from plans table
+    let planUses = 5;
+    let foundPlan = null;
+    const targetPlanId = planId || payment?.plan_id;
+    if (targetPlanId && !isNaN(parseInt(targetPlanId, 10))) {
+      const pRes = await pool.query('SELECT * FROM plans WHERE id = $1', [parseInt(targetPlanId, 10)]).catch(() => ({ rows: [] }));
+      foundPlan = pRes.rows[0];
+    }
+    if (!foundPlan && targetPlan) {
+      const pRes = await pool.query('SELECT * FROM plans WHERE LOWER(name) = LOWER($1) ORDER BY id DESC LIMIT 1', [targetPlan.trim()]).catch(() => ({ rows: [] }));
+      foundPlan = pRes.rows[0];
+    }
+    if (foundPlan && foundPlan.total_uses !== undefined && foundPlan.total_uses !== null) {
+      planUses = Math.max(1, Number(foundPlan.total_uses));
+    } else {
+      const paidPaise = Number(payment?.amount) || 0;
+      if (paidPaise >= 140000 || lowerPlan.includes('premium')) planUses = 30;
+      else if (paidPaise >= 90000 || lowerPlan.includes('standard')) planUses = 15;
+      else planUses = 5;
+    }
+
+    await pool.query(
+      `INSERT INTO user_credits (user_id, user_email, user_role, plan_id, plan_name, total_credits, used_credits, remaining_credits, payment_id)
+       VALUES ($1, $2, $3, $4, $5, $6, 0, $6, $7)`,
+      [userId, userRow.email, userRole, foundPlan?.id || null, targetPlan, planUses, razorpay_payment_id]
+    ).catch(() => { });
+
     await pool.query(
       `UPDATE ${table}
-       SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now()
-       WHERE id = $3`,
-      [targetPlan, expiresAt, userId]
+       SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now(),
+           credits_total = COALESCE(credits_total, 0) + $3,
+           credits_remaining = COALESCE(credits_remaining, 0) + $3
+       WHERE id = $4`,
+      [targetPlan, expiresAt, planUses, userId]
     );
 
     return res.json({
@@ -298,6 +363,7 @@ export async function claimPayment(req, res) {
       paymentId: razorpay_payment_id,
       autoRenew: true,
       role: userRole,
+      credits_added: planUses,
     });
   } catch (err) {
     console.error('[RAZORPAY CLAIM ERROR]', err);
@@ -482,7 +548,7 @@ export async function syncAndProcessUserSubscription(user, role) {
          SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = $3
          WHERE id = $4`,
         [activePlanName, planExpiresAt, autoRenew, user.id]
-      ).catch(() => {});
+      ).catch(() => { });
     }
   }
 
@@ -627,11 +693,11 @@ export async function toggleAutoRenew(req, res) {
 
     if (userId) {
       const table = (req.user && req.user.role === 'recruiter') ? 'recruiters' : 'candidates';
-      await pool.query(`UPDATE ${table} SET auto_renew = $1 WHERE id = $2`, [newAutoRenew, userId]).catch(() => {});
+      await pool.query(`UPDATE ${table} SET auto_renew = $1 WHERE id = $2`, [newAutoRenew, userId]).catch(() => { });
     }
     if (userEmail) {
-      await pool.query(`UPDATE candidates SET auto_renew = $1 WHERE LOWER(email) = LOWER($2)`, [newAutoRenew, userEmail]).catch(() => {});
-      await pool.query(`UPDATE recruiters SET auto_renew = $1 WHERE LOWER(email) = LOWER($2)`, [newAutoRenew, userEmail]).catch(() => {});
+      await pool.query(`UPDATE candidates SET auto_renew = $1 WHERE LOWER(email) = LOWER($2)`, [newAutoRenew, userEmail]).catch(() => { });
+      await pool.query(`UPDATE recruiters SET auto_renew = $1 WHERE LOWER(email) = LOWER($2)`, [newAutoRenew, userEmail]).catch(() => { });
     }
 
     let userRow = null;

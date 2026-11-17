@@ -158,7 +158,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
   // Plan Management states (Freelancer and Recruiter Plans CRUD)
   const [plans, setPlans] = useState<PlanItem[]>([]);
   const [isLoadingPlans, setIsLoadingPlans] = useState<boolean>(false);
-  const [planCategoryFilter, setPlanCategoryFilter] = useState<'all' | 'freelancer' | 'recruiter'>('all');
+  const [planCategoryFilter, setPlanCategoryFilter] = useState<'all' | 'candidate' | 'freelancer' | 'recruiter'>('all');
   const [isPlanModalOpen, setIsPlanModalOpen] = useState<boolean>(false);
   const [editingPlan, setEditingPlan] = useState<PlanItem | null>(null);
   const [isSavingPlan, setIsSavingPlan] = useState<boolean>(false);
@@ -167,9 +167,10 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
 
   const initialPlanForm = {
     name: '',
-    category: 'freelancer' as 'freelancer' | 'recruiter',
+    category: 'candidate' as 'candidate' | 'freelancer' | 'recruiter',
     price_amount: '',
-    price_unit: '/month',
+    price_unit: 'one-time',
+    total_uses: 5,
     badge: '',
     description: '',
     why_text: '',
@@ -195,13 +196,14 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
     }
   };
 
-  const handleOpenAddPlan = (defaultCat: 'freelancer' | 'recruiter' = 'freelancer') => {
+  const handleOpenAddPlan = (defaultCat: 'candidate' | 'freelancer' | 'recruiter' = 'candidate') => {
     setEditingPlan(null);
     setPlanForm({
       name: '',
       category: defaultCat,
-      price_amount: defaultCat === 'freelancer' ? '₹49' : '₹1,499',
-      price_unit: '/month',
+      price_amount: defaultCat === 'candidate' ? '₹499' : (defaultCat === 'freelancer' ? '₹49' : '₹1,499'),
+      price_unit: defaultCat === 'candidate' ? 'one-time' : '/month',
+      total_uses: defaultCat === 'candidate' ? 5 : 5,
       badge: '',
       description: '',
       why_text: '',
@@ -219,9 +221,10 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
     const feats = Array.isArray(plan.features) ? plan.features.join('\n') : '';
     setPlanForm({
       name: plan.name || '',
-      category: (plan.category as any) || 'freelancer',
+      category: (plan.category as any) || 'candidate',
       price_amount: plan.price_amount || '',
-      price_unit: plan.price_unit || '/month',
+      price_unit: plan.price_unit || 'one-time',
+      total_uses: plan.total_uses !== undefined ? plan.total_uses : 5,
       badge: plan.badge || '',
       description: plan.description || '',
       why_text: plan.why_text || '',
@@ -232,6 +235,17 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
       sort_order: Number(plan.sort_order) || 1,
     });
     setIsPlanModalOpen(true);
+  };
+
+  const handleQuickAdjustUses = async (plan: PlanItem, delta: number) => {
+    const newUses = Math.max(1, (plan.total_uses ?? 5) + delta);
+    try {
+      await adminUpdatePlan(plan.id, { total_uses: newUses });
+      setPlans(prev => prev.map(p => p.id === plan.id ? { ...p, total_uses: newUses } : p));
+      showToast(`Updated "${plan.name}" uses to ${newUses}`);
+    } catch (err: any) {
+      showToast(`Failed to update uses: ${err.message || 'Error'}`);
+    }
   };
 
   const handleSavePlan = async (e: React.FormEvent) => {
@@ -256,7 +270,8 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
         name: planForm.name.trim(),
         category: planForm.category,
         price_amount: planForm.price_amount.trim(),
-        price_unit: planForm.price_unit.trim() || '/month',
+        price_unit: planForm.price_unit.trim() || 'one-time',
+        total_uses: Math.max(1, Number(planForm.total_uses) || 5),
         badge: planForm.badge.trim(),
         description: planForm.description.trim(),
         why_text: planForm.why_text.trim(),
@@ -2105,6 +2120,13 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                     </button>
                     <button
                       type="button"
+                      className={`admin-plan-cat-pill ${planCategoryFilter === 'candidate' ? 'active' : ''}`}
+                      onClick={() => setPlanCategoryFilter('candidate')}
+                    >
+                      🎯 Candidate / Landing ({plans.filter(p => p.category === 'candidate').length})
+                    </button>
+                    <button
+                      type="button"
                       className={`admin-plan-cat-pill ${planCategoryFilter === 'freelancer' ? 'active' : ''}`}
                       onClick={() => setPlanCategoryFilter('freelancer')}
                     >
@@ -2123,7 +2145,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                   <button
                     type="button"
                     className="admin-add-plan-btn"
-                    onClick={() => handleOpenAddPlan(planCategoryFilter === 'recruiter' ? 'recruiter' : 'freelancer')}
+                    onClick={() => handleOpenAddPlan(planCategoryFilter === 'all' ? 'candidate' : (planCategoryFilter as any))}
                   >
                     <Plus size={16} />
                     <span>Add New Plan</span>
@@ -2148,8 +2170,10 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                           {p.badge && <span className="admin-plan-badge-tag">{p.badge}</span>}
 
                           <div className="admin-plan-header-row">
-                            <span className={`admin-plan-cat-tag ${p.category === 'freelancer' ? 'freelancer' : 'recruiter'}`}>
-                              {p.category === 'freelancer' ? 'Freelancer' : 'Recruiter / Client'}
+                            <span className={`admin-plan-cat-tag ${p.category === 'candidate' ? 'candidate' : (p.category === 'freelancer' ? 'freelancer' : 'recruiter')}`}
+                              style={p.category === 'candidate' ? { background: '#EEF2FF', color: '#4F46E5', border: '1px solid #C7D2FE' } : undefined}
+                            >
+                              {p.category === 'candidate' ? '🎯 Candidate (Landing)' : (p.category === 'freelancer' ? 'Freelancer' : 'Recruiter / Client')}
                             </span>
 
                             <button
@@ -2168,6 +2192,28 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                           <div className="admin-plan-price-row">
                             <span className="admin-plan-price-amt">{p.price_amount}</span>
                             <span className="admin-plan-price-time">{p.price_unit}</span>
+                          </div>
+
+                          {/* Quick Uses Controller on Card */}
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: '#F8FAFC', borderRadius: 8, margin: '10px 0', border: '1px solid #E2E8F0' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#334155' }}>🎯 Allowed Uses:</span>
+                              <span style={{ fontSize: 13.5, fontWeight: 800, color: '#4F46E5' }}>{p.total_uses ?? 5} attempts</span>
+                            </div>
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <button
+                                type="button"
+                                style={{ width: 26, height: 26, borderRadius: 5, border: '1px solid #CBD5E1', background: '#FFFFFF', cursor: 'pointer', fontWeight: 800, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#334155' }}
+                                onClick={(e) => { e.stopPropagation(); handleQuickAdjustUses(p, -1); }}
+                                title="Decrease uses by 1"
+                              >-</button>
+                              <button
+                                type="button"
+                                style={{ width: 26, height: 26, borderRadius: 5, border: '1px solid #CBD5E1', background: '#FFFFFF', cursor: 'pointer', fontWeight: 800, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#334155' }}
+                                onClick={(e) => { e.stopPropagation(); handleQuickAdjustUses(p, 1); }}
+                                title="Increase uses by 1"
+                              >+</button>
+                            </div>
                           </div>
 
                           {p.description && (
@@ -3547,6 +3593,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                     style={{ background: '#FFFFFF', cursor: 'pointer' }}
                     required
                   >
+                    <option value="candidate">🎯 Candidate Plan (Landing Page: 499 / 999 / 1499)</option>
                     <option value="freelancer">Freelancer Plan</option>
                     <option value="recruiter">Recruiter / Client Plan</option>
                   </select>
@@ -3557,7 +3604,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                   <input
                     type="text"
                     className="admin-field-input"
-                    placeholder="e.g. Free Starter, Pro, Premium"
+                    placeholder="e.g. Basic, Standard, Premium"
                     value={planForm.name}
                     onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
                     required
@@ -3571,7 +3618,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                   <input
                     type="text"
                     className="admin-field-input"
-                    placeholder="e.g. ₹0, ₹49, ₹1,499"
+                    placeholder="e.g. ₹499, ₹999, ₹1,499"
                     value={planForm.price_amount}
                     onChange={(e) => setPlanForm({ ...planForm, price_amount: e.target.value })}
                     required
@@ -3583,13 +3630,13 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                   <input
                     type="text"
                     className="admin-field-input"
-                    placeholder="e.g. /forever, /month, /year"
+                    placeholder="e.g. /forever, /month, /year, one-time"
                     value={planForm.price_unit}
                     onChange={(e) => setPlanForm({ ...planForm, price_unit: e.target.value })}
                     required
                   />
                   <div className="admin-time-unit-pills">
-                    {['/forever', '/month', '/year', '/quarter', 'one-time'].map((unit) => (
+                    {['one-time', '/month', '/year', '/forever'].map((unit) => (
                       <span
                         key={unit}
                         className="admin-time-unit-pill"
@@ -3604,6 +3651,31 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
               </div>
 
               <div className="admin-form-row-2col">
+                <div className="admin-field-group">
+                  <label className="admin-field-label">🎯 Number of Uses / Attempts *</label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                      type="button"
+                      style={{ width: 34, height: 38, borderRadius: 6, border: '1px solid #CBD5E1', background: '#F1F5F9', cursor: 'pointer', fontWeight: 800, fontSize: 16 }}
+                      onClick={() => setPlanForm({ ...planForm, total_uses: Math.max(1, (Number(planForm.total_uses) || 5) - 1) })}
+                    >-</button>
+                    <input
+                      type="number"
+                      min={1}
+                      className="admin-field-input"
+                      style={{ width: 90, textAlign: 'center', fontWeight: 700, fontSize: 15 }}
+                      value={planForm.total_uses}
+                      onChange={(e) => setPlanForm({ ...planForm, total_uses: Math.max(1, parseInt(e.target.value) || 1) })}
+                      required
+                    />
+                    <button
+                      type="button"
+                      style={{ width: 34, height: 38, borderRadius: 6, border: '1px solid #CBD5E1', background: '#F1F5F9', cursor: 'pointer', fontWeight: 800, fontSize: 16 }}
+                      onClick={() => setPlanForm({ ...planForm, total_uses: (Number(planForm.total_uses) || 5) + 1 })}
+                    >+</button>
+                    <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>Candidate scans included</span>
+                  </div>
+                </div>
                 <div className="admin-field-group">
                   <label className="admin-field-label">Badge Tag (Optional)</label>
                   <input

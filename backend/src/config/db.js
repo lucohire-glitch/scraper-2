@@ -105,6 +105,65 @@ export async function initSchema() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
+    -- Plan uses and user credits tracking
+    CREATE TABLE IF NOT EXISTS plans (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'candidate',
+      price_amount TEXT NOT NULL,
+      price_unit TEXT NOT NULL DEFAULT '/month',
+      description TEXT,
+      features JSONB DEFAULT '[]'::jsonb,
+      badge TEXT,
+      cta_text TEXT DEFAULT 'Choose Plan',
+      why_text TEXT,
+      is_popular BOOLEAN DEFAULT false,
+      is_active BOOLEAN DEFAULT true,
+      sort_order INTEGER DEFAULT 0,
+      total_uses INTEGER DEFAULT 5,
+      created_at TIMESTAMPTZ DEFAULT now(),
+      updated_at TIMESTAMPTZ DEFAULT now()
+    );
+    ALTER TABLE plans ADD COLUMN IF NOT EXISTS total_uses INTEGER DEFAULT 5;
+
+    ALTER TABLE candidates ADD COLUMN IF NOT EXISTS credits_total INTEGER DEFAULT 0;
+    ALTER TABLE candidates ADD COLUMN IF NOT EXISTS credits_used INTEGER DEFAULT 0;
+    ALTER TABLE candidates ADD COLUMN IF NOT EXISTS credits_remaining INTEGER DEFAULT 0;
+
+    ALTER TABLE recruiters ADD COLUMN IF NOT EXISTS credits_total INTEGER DEFAULT 0;
+    ALTER TABLE recruiters ADD COLUMN IF NOT EXISTS credits_used INTEGER DEFAULT 0;
+    ALTER TABLE recruiters ADD COLUMN IF NOT EXISTS credits_remaining INTEGER DEFAULT 0;
+
+    CREATE TABLE IF NOT EXISTS user_credits (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER,
+      user_email TEXT NOT NULL,
+      user_role TEXT DEFAULT 'candidate',
+      plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL,
+      plan_name TEXT NOT NULL,
+      total_credits INTEGER NOT NULL DEFAULT 0,
+      used_credits INTEGER NOT NULL DEFAULT 0,
+      remaining_credits INTEGER NOT NULL DEFAULT 0,
+      payment_id TEXT,
+      created_at TIMESTAMPTZ DEFAULT now(),
+      updated_at TIMESTAMPTZ DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_credits_email ON user_credits(LOWER(user_email));
+    CREATE INDEX IF NOT EXISTS idx_user_credits_user_id ON user_credits(user_id);
+
+    CREATE TABLE IF NOT EXISTS usage_logs (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER,
+      user_email TEXT NOT NULL,
+      action_type TEXT NOT NULL DEFAULT 'resume_analysis',
+      credits_deducted INTEGER NOT NULL DEFAULT 1,
+      credits_before INTEGER NOT NULL,
+      credits_after INTEGER NOT NULL,
+      metadata JSONB DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_usage_logs_email ON usage_logs(LOWER(user_email));
+
     -- Ensure all existing paid users have auto_renew active (unless explicitly disabled) and a valid plan_expires_at
     UPDATE candidates 
     SET auto_renew = TRUE 

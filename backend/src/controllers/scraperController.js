@@ -320,13 +320,16 @@ export const ScraperController = {
 
   // Public candidate jobs listing API (for LucoHire website)
   async getPublicJobs(req, res) {
-    const { search, location, work_mode, limit, offset } = req.query;
-    const { jobs, totalCount } = await ScraperModel.getAllJobs({
+    const { search, location, work_mode, category, experience, employment_type, limit, offset } = req.query;
+    const { jobs, totalCount, didYouMean, isCorrected } = await ScraperModel.getAllJobs({
       status: 'ACTIVE',
       is_published: true,
       search: search || null,
       location: location || null,
-      work_mode: (work_mode && work_mode !== 'All') ? work_mode : null,
+      work_mode: (work_mode && work_mode !== 'All' && work_mode !== 'all') ? work_mode : null,
+      category: (category && category !== 'all' && category !== 'All') ? category : null,
+      experience: (experience && experience !== 'all' && experience !== 'All') ? experience : null,
+      employment_type: (employment_type && employment_type !== 'all' && employment_type !== 'All') ? employment_type : null,
       limit: limit ? parseInt(limit, 10) : 60,
       offset: offset ? parseInt(offset, 10) : 0,
     });
@@ -365,7 +368,22 @@ export const ScraperController = {
       count: jobs.length,
       totalCount: totalCount || officialTotalCount || 46524,
       officialTotalCount,
+      didYouMean,
+      isCorrected,
     });
+  },
+
+  // Smart Search Auto-Suggestions API with Typo-Tolerance
+  async getSuggestions(req, res) {
+    const { q = '' } = req.query;
+    const result = await ScraperModel.getSuggestions(String(q).trim());
+    return res.json(result);
+  },
+
+  // Dynamic Filters API
+  async getDynamicFilters(req, res) {
+    const filters = await ScraperModel.getDynamicFilters(req.query);
+    return res.json(filters);
   },
 
   // Get scraper watchdog alerts (30%+ drop, zero jobs, count discrepancies)

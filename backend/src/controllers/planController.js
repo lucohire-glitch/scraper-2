@@ -30,18 +30,18 @@ export const getAllPlans = async (req, res) => {
 };
 
 export const createPlan = async (req, res) => {
-  const { name, category, price_amount, price_unit, description, features, badge, cta_text, why_text, is_popular, is_active, sort_order } = req.body || {};
+  const { name, category, price_amount, price_unit, total_uses, description, features, badge, cta_text, why_text, is_popular, is_active, sort_order } = req.body || {};
 
   if (!name || typeof name !== 'string' || !name.trim()) {
     return res.status(400).json({ error: 'Plan name is required.' });
   }
 
   if (!price_amount || typeof price_amount !== 'string' || !price_amount.trim()) {
-    return res.status(400).json({ error: 'Price amount is required (e.g. "₹49").' });
+    return res.status(400).json({ error: 'Price amount is required (e.g. "₹499").' });
   }
 
-  const validCategories = ['freelancer', 'recruiter', 'resume'];
-  const planCategory = validCategories.includes(category) ? category : 'freelancer';
+  const validCategories = ['candidate', 'freelancer', 'recruiter', 'resume'];
+  const planCategory = validCategories.includes(category) ? category : 'candidate';
 
   let parsedFeatures = [];
   if (Array.isArray(features)) {
@@ -54,7 +54,8 @@ export const createPlan = async (req, res) => {
     name: name.trim(),
     category: planCategory,
     price_amount: price_amount.trim(),
-    price_unit: (price_unit || '/month').trim(),
+    price_unit: (price_unit || 'one-time').trim(),
+    total_uses: Number(total_uses) || 5,
     description: (description || '').trim(),
     features: parsedFeatures,
     badge: (badge || '').trim(),
@@ -84,13 +85,14 @@ export const updatePlan = async (req, res) => {
     return res.status(404).json({ error: 'Plan not found.' });
   }
 
-  const { name, category, price_amount, price_unit, description, features, badge, cta_text, why_text, is_popular, is_active, sort_order } = req.body || {};
+  const { name, category, price_amount, price_unit, total_uses, description, features, badge, cta_text, why_text, is_popular, is_active, sort_order } = req.body || {};
 
   const updates = {};
   if (name !== undefined) updates.name = String(name).trim();
   if (category !== undefined) updates.category = String(category).trim();
   if (price_amount !== undefined) updates.price_amount = String(price_amount).trim();
   if (price_unit !== undefined) updates.price_unit = String(price_unit).trim();
+  if (total_uses !== undefined) updates.total_uses = Number(total_uses) || 0;
   if (description !== undefined) updates.description = String(description).trim();
   if (badge !== undefined) updates.badge = String(badge).trim();
   if (cta_text !== undefined) updates.cta_text = String(cta_text).trim();

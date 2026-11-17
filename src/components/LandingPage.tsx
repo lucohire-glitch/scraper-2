@@ -1,7 +1,17 @@
 import { FREELANCERS_DATA, FreelancerItem } from './FreelancersView';
-import React, { useState, useEffect, useMemo } from 'react';
-import { getPublicPlans, PlanItem, fetchPublicScrapedJobs, ScrapedPublicJob, getSiteSettings, fetchPublicCandidates } from '../api';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  getPublicPlans,
+  PlanItem,
+  fetchPublicScrapedJobs,
+  ScrapedPublicJob,
+  getSiteSettings,
+  fetchPublicCandidates,
+  fetchJobSuggestions,
+  JobSuggestionItem
+} from '../api';
 import { JobItem, DEFAULT_JOBS } from './ResumeCheckView';
+import { formatJobDescriptionHtml } from '../utils/richText';
 import './ResumeCheckView.css';
 import './LandingPage.css';
 
@@ -33,6 +43,10 @@ export default function LandingPage({
 
   const freelancersEnabled = propFreelancersEnabled !== undefined ? propFreelancersEnabled : localFreelancersEnabled;
   const [jobSearchText, setJobSearchText] = useState('');
+  const [heroSuggestions, setHeroSuggestions] = useState<JobSuggestionItem[]>([]);
+  const [heroSelectedSuggestionIdx, setHeroSelectedSuggestionIdx] = useState<number>(-1);
+  const [isHeroSuggestionsOpen, setIsHeroSuggestionsOpen] = useState(false);
+  const heroSearchRef = useRef<HTMLDivElement>(null);
   const [scrapedJobs, setScrapedJobs] = useState<ScrapedPublicJob[]>([]);
   const [scrapedTotal, setScrapedTotal] = useState<number>(46527);
   const [realCandidates, setRealCandidates] = useState<any[]>([]);
@@ -181,12 +195,19 @@ export default function LandingPage({
 
   const handleHeroSearch = async (queryText?: string) => {
     const q = (queryText !== undefined ? queryText : jobSearchText).trim();
+    if (!q) {
+      setHasSearchedJobs(false);
+      setSearchedJobsList([]);
+      setSearchedTotalCount(0);
+      return;
+    }
+
     setHasSearchedJobs(true);
     setIsSearchingJobs(true);
 
     try {
       const res = await fetchPublicScrapedJobs({
-        search: q || undefined,
+        search: q,
         limit: 20,
         offset: 0
       });
@@ -229,15 +250,13 @@ export default function LandingPage({
         setSearchedJobsList(mapped);
         setSearchedTotalCount(res.totalCount || mapped.length);
       } else {
-        const filteredDefault = DEFAULT_JOBS.filter(j =>
-          !q || j.title.toLowerCase().includes(q.toLowerCase()) || j.skills?.some(s => s.toLowerCase().includes(q.toLowerCase()))
-        );
-        setSearchedJobsList(filteredDefault.length > 0 ? filteredDefault : DEFAULT_JOBS);
-        setSearchedTotalCount(filteredDefault.length > 0 ? filteredDefault.length : DEFAULT_JOBS.length);
+        // Data nahi hai to Not Found aayega
+        setSearchedJobsList([]);
+        setSearchedTotalCount(0);
       }
     } catch (e) {
-      setSearchedJobsList(DEFAULT_JOBS);
-      setSearchedTotalCount(DEFAULT_JOBS.length);
+      setSearchedJobsList([]);
+      setSearchedTotalCount(0);
     } finally {
       setIsSearchingJobs(false);
       setTimeout(() => {
@@ -247,6 +266,164 @@ export default function LandingPage({
         }
       }, 100);
     }
+  };
+
+  // Live search as user types any text into input: results appear below, or Not Found if no data
+  useEffect(() => {
+    const q = jobSearchText.trim();
+    if (!q) {
+      setHasSearchedJobs(false);
+      setSearchedJobsList([]);
+      setSearchedTotalCount(0);
+      return;
+    }
+
+    setHasSearchedJobs(true);
+    setIsSearchingJobs(true);
+
+    let isCancelled = false;
+    const timer = setTimeout(() => {
+      fetchPublicScrapedJobs({
+        search: q,
+        limit: 20,
+        offset: 0
+      })
+        .then((res) => {
+          if (isCancelled) return;
+          if (res && res.jobs && Array.isArray(res.jobs) && res.jobs.length > 0) {
+            const mapped: JobItem[] = res.jobs.map((j: ScrapedPublicJob, idx: number) => {
+              const companyName = j.company || 'Tech Employer';
+              const jobTitle = j.title || 'Role';
+              const firstChar = (companyName || jobTitle).charAt(0).toUpperCase() || 'J';
+              const colors = [
+                { bg: '#FFF7ED', color: '#C2410C' },
+                { bg: '#EFF6FF', color: '#1A73E8' },
+                { bg: '#EFF6FF', color: '#0067B8' },
+                { bg: '#FFFBEB', color: '#B45309' },
+                { bg: '#F3E8FF', color: '#7E22CE' },
+                { bg: '#ECFDF5', color: '#047857' }
+              ];
+              const c = colors[idx % colors.length];
+
+              return {
+                id: `scraped-${j.id || idx}`,
+                title: jobTitle,
+                company: companyName,
+                meta: `${companyName} · ${j.work_mode || 'On-site'} · ${j.experience || '2+ yrs'} · Verified`,
+                salary: j.salary || 'Competitive / ₹10–25L',
+                logo: firstChar,
+                logoBg: c.bg,
+                logoColor: c.color,
+                mode: j.work_mode || 'On-site',
+                exp: j.experience || '2+ yrs',
+                location: j.location || 'India',
+                type: j.employment_type || 'Full-time',
+                description: j.description || `${jobTitle} at ${companyName}. Official verified opening on company portal.`,
+                applyUrl: j.apply_url || '',
+                skills: Array.isArray(j.skills) ? j.skills : [],
+                department: j.department || ''
+              };
+            });
+
+            setSearchedJobsList(mapped);
+            setSearchedTotalCount(res.totalCount || mapped.length);
+          } else {
+            // Data nahi hai to Not Found aayega
+            setSearchedJobsList([]);
+            setSearchedTotalCount(0);
+          }
+        })
+        .catch(() => {
+          if (!isCancelled) {
+            setSearchedJobsList([]);
+            setSearchedTotalCount(0);
+          }
+        })
+        .finally(() => {
+          if (!isCancelled) setIsSearchingJobs(false);
+        });
+    }, 220);
+
+    return () => {
+      isCancelled = true;
+      clearTimeout(timer);
+    };
+  }, [jobSearchText]);
+
+  // Debounced auto-suggestions fetch for hero search input
+  useEffect(() => {
+    const q = jobSearchText.trim();
+    if (q.length < 2) {
+      setHeroSuggestions([]);
+      setIsHeroSuggestionsOpen(false);
+      return;
+    }
+
+    let isCancelled = false;
+    const timer = setTimeout(() => {
+      fetchJobSuggestions(q).then((res) => {
+        if (isCancelled) return;
+        if (res && res.suggestions && res.suggestions.length > 0) {
+          setHeroSuggestions(res.suggestions.slice(0, 8));
+          setIsHeroSuggestionsOpen(true);
+        } else {
+          setHeroSuggestions([]);
+          setIsHeroSuggestionsOpen(false);
+        }
+      }).catch(() => {});
+    }, 180);
+
+    return () => {
+      isCancelled = true;
+      clearTimeout(timer);
+    };
+  }, [jobSearchText]);
+
+  useEffect(() => {
+    setHeroSelectedSuggestionIdx(-1);
+  }, [jobSearchText, heroSuggestions]);
+
+  // Click outside to close hero suggestions
+  useEffect(() => {
+    const handleClickOutside = (evt: MouseEvent) => {
+      if (heroSearchRef.current && !heroSearchRef.current.contains(evt.target as Node)) {
+        setIsHeroSuggestionsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleHeroSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!isHeroSuggestionsOpen && heroSuggestions.length > 0) {
+        setIsHeroSuggestionsOpen(true);
+        setHeroSelectedSuggestionIdx(0);
+      } else if (heroSuggestions.length > 0) {
+        setHeroSelectedSuggestionIdx((prev) => (prev + 1) % heroSuggestions.length);
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (heroSuggestions.length > 0) {
+        setHeroSelectedSuggestionIdx((prev) => (prev <= 0 ? heroSuggestions.length - 1 : prev - 1));
+      }
+    } else if (e.key === 'Enter') {
+      if (isHeroSuggestionsOpen && heroSelectedSuggestionIdx >= 0 && heroSelectedSuggestionIdx < heroSuggestions.length) {
+        e.preventDefault();
+        const chosen = heroSuggestions[heroSelectedSuggestionIdx];
+        handleSelectHeroSuggestion(chosen.title);
+      }
+    } else if (e.key === 'Escape') {
+      setIsHeroSuggestionsOpen(false);
+      setHeroSelectedSuggestionIdx(-1);
+    }
+  };
+
+  const handleSelectHeroSuggestion = (text: string) => {
+    setJobSearchText(text);
+    setIsHeroSuggestionsOpen(false);
+    handleHeroSearch(text);
   };
 
   // Map authentic registered candidates from PostgreSQL database
@@ -342,7 +519,7 @@ export default function LandingPage({
       })
       .catch(() => { });
 
-    // Fetch live scraped openings count
+    // Fetch live scraped openings total count for stats (default me list nahi aayegi, jab type kare tabhi aayegi)
     fetchPublicScrapedJobs({ limit: 1 })
       .then((res) => {
         if (res?.totalCount) {
@@ -482,6 +659,77 @@ export default function LandingPage({
     </svg>
   );
 
+  const DEFAULT_CANDIDATE_PLANS: PlanItem[] = [
+    {
+      id: 6,
+      name: 'Basic',
+      category: 'candidate',
+      price_amount: '₹499',
+      price_unit: 'one-time',
+      total_uses: 5,
+      description: 'Essential ATS check & keyword optimization for focused job seekers.',
+      features: [
+        '5 Complete ATS Resume Scans / Checks',
+        'Instant ATS Match Score & Percentage',
+        'Missing Keywords & Skills Detection',
+        'Formatting & Recruiter Readability Audit',
+        'Downloadable Actionable PDF Report',
+      ],
+      cta_text: 'Get Basic — ₹499',
+      badge: '',
+      is_popular: false,
+      is_active: true,
+    },
+    {
+      id: 7,
+      name: 'Standard',
+      category: 'candidate',
+      price_amount: '₹999',
+      price_unit: 'one-time',
+      total_uses: 15,
+      description: 'Most popular for active applicants applying to multiple roles.',
+      features: [
+        '15 Complete ATS Resume Scans / Checks',
+        'Role-Specific Keyword Gap Analysis',
+        'Section-by-Section AI Improvement Tips',
+        'Unlimited Job Description Comparisons',
+        'Recruiter Priority Visibility on LucoHire',
+        'WhatsApp Support for Resume Review',
+      ],
+      cta_text: 'Get Standard — ₹999',
+      badge: 'MOST POPULAR',
+      is_popular: true,
+      is_active: true,
+    },
+    {
+      id: 8,
+      name: 'Premium',
+      category: 'candidate',
+      price_amount: '₹1,499',
+      price_unit: 'one-time',
+      total_uses: 30,
+      description: 'Maximum attempts & direct interview readiness for serious job seekers.',
+      features: [
+        '30 Complete ATS Resume Scans / Checks',
+        'Comprehensive Multi-Role ATS Tailoring',
+        'Executive Summary & Pitch Builder',
+        'Verified Candidate Badge on LucoHire',
+        'Direct Recruiter DM & Shortlist Alerts',
+        'Priority 1-on-1 Resume Optimization',
+      ],
+      cta_text: 'Get Premium — ₹1,499',
+      badge: 'BEST VALUE',
+      is_popular: false,
+      is_active: true,
+    },
+  ];
+
+  const candidatePlans = useMemo(() => {
+    const fromDb = dbPlans.filter(p => p.category === 'candidate' && p.is_active);
+    if (fromDb.length > 0) return fromDb;
+    return DEFAULT_CANDIDATE_PLANS;
+  }, [dbPlans]);
+
   return (
     <div className="landing-page-root">
       {/* HERO */}
@@ -517,35 +765,90 @@ export default function LandingPage({
               </svg>
             </button>
 
-            {/* When Checkbox is OFF, hide Find Freelancer and show prominent Search jobs bar */}
-            {!freelancersEnabled ? (
-              <div className="hero-prominent-search-wrap">
-                <form
-                  className="hero-prominent-search-bar"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleHeroSearch();
+            {/* Prominent Search jobs bar ALWAYS visible on Home */}
+            <div className="hero-prominent-search-wrap" ref={heroSearchRef} style={{ position: 'relative' }}>
+              <form
+                className="hero-prominent-search-bar"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setIsHeroSuggestionsOpen(false);
+                  handleHeroSearch();
+                }}
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6B7280" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none' }}>
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m20 20-3.5-3.5" />
+                </svg>
+                <input
+                  type="text"
+                  className="hero-prominent-search-input"
+                  placeholder="Search jobs (e.g. React, Accountant, Python, Designer)..."
+                  value={jobSearchText}
+                  onChange={(e) => setJobSearchText(e.target.value)}
+                  onFocus={() => {
+                    if (heroSuggestions.length > 0) setIsHeroSuggestionsOpen(true);
                   }}
-                >
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6B7280" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none' }}>
-                    <circle cx="11" cy="11" r="7" />
-                    <path d="m20 20-3.5-3.5" />
-                  </svg>
-                  <input
-                    type="text"
-                    className="hero-prominent-search-input"
-                    placeholder="Search jobs..."
-                    value={jobSearchText}
-                    onChange={(e) => setJobSearchText(e.target.value)}
-                  />
-                  <button type="submit" className="hero-prominent-search-btn" aria-label="Search jobs">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M5 12h14M13 6l6 6-6 6" />
-                    </svg>
+                  onKeyDown={handleHeroSearchKeyDown}
+                />
+                {Boolean(jobSearchText) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setJobSearchText('');
+                      setHeroSuggestions([]);
+                      setIsHeroSuggestionsOpen(false);
+                      handleHeroSearch('');
+                    }}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: '#9CA3AF',
+                      fontSize: '15px',
+                      cursor: 'pointer',
+                      padding: '4px 8px',
+                      display: 'flex',
+                      alignItems: 'center'
+                    }}
+                    title="Clear search"
+                    aria-label="Clear search"
+                  >
+                    ✕
                   </button>
-                </form>
-              </div>
-            ) : (
+                )}
+                <button type="submit" className="hero-prominent-search-btn" aria-label="Search jobs">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M5 12h14M13 6l6 6-6 6" />
+                  </svg>
+                </button>
+              </form>
+
+              {/* HERO AUTO-SUGGESTIONS DROPDOWN WITH KEYBOARD KEYS NAVIGATION */}
+              {isHeroSuggestionsOpen && heroSuggestions.length > 0 && (
+                <div className="smart-suggestions-dropdown" style={{ top: 'calc(100% + 6px)' }}>
+                  {heroSuggestions.map((item, idx) => {
+                    const isSelected = idx === heroSelectedSuggestionIdx;
+                    return (
+                      <div
+                        key={`hero-sug-${idx}`}
+                        className={`suggestion-item ${isSelected ? 'selected' : ''}`}
+                        onClick={() => handleSelectHeroSuggestion(item.title)}
+                      >
+                        <div className="suggestion-item-left">
+                          <span className="suggestion-item-icon">
+                            {item.type === 'company' ? '🏢' : item.type === 'location' ? '📍' : item.type === 'skill' ? '⚡' : '💼'}
+                          </span>
+                          <span className="suggestion-item-title">{item.title}</span>
+                        </div>
+                        {item.count ? <span className="suggestion-item-count">{item.count}</span> : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Freelance Marketplace CTA buttons (when enabled) */}
+            {freelancersEnabled && (
               <>
                 <div className="hero-cta-label">Freelance marketplace — hire, or get hired</div>
                 <div className="hero-btn-row">
@@ -571,40 +874,38 @@ export default function LandingPage({
         </div>
       </section>
 
-      {/* INLINE JOBS RESULTS SECTION (when user searches from home) */}
-      {hasSearchedJobs && (
+      {/* VERIFIED JOBS SECTION ON HOME: ONLY WHEN USER TYPES SEARCH TEXT */}
+      {Boolean(jobSearchText.trim()) && (
         <section id="homeJobsResultsSection" className="home-inline-jobs-section">
-          <div className="luco-jobsearch-wrap">
-            <div className="pg">
-              {/* RESULTS COUNT & TOP VIEW ALL LINK (Identical to ResumeCheckView) */}
-              <div className="cnt">
-                <span>
-                  <b>{(searchedTotalCount > 0 ? searchedTotalCount : searchedJobsList.length).toLocaleString('en-IN')} jobs</b> found {searchedJobsList.length > 0 && `(Showing 1–${Math.min(4, searchedJobsList.length)})`}
-                </span>
-                {(searchedTotalCount > 4 || searchedJobsList.length > 4) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onOpenJobsSearch) onOpenJobsSearch(jobSearchText);
-                      else if (onOpenResumeCheck) onOpenResumeCheck(jobSearchText);
-                    }}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: '#4F46E5',
-                      fontWeight: 600,
-                      fontSize: '13.5px',
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      padding: '4px 8px'
-                    }}
-                  >
-                    View all ({searchedTotalCount.toLocaleString('en-IN')}) jobs →
-                  </button>
-                )}
-              </div>
+        <div className="luco-jobsearch-wrap">
+          <div className="pg">
+            {/* RESULTS COUNT & TOP VIEW ALL LINK */}
+            <div className="cnt">
+              <span>
+                <b>{(searchedTotalCount > 0 ? searchedTotalCount : searchedJobsList.length).toLocaleString('en-IN')} verified jobs</b> {Boolean(jobSearchText.trim()) ? `found matching "${jobSearchText}"` : 'live on LucoHire'} {searchedJobsList.length > 0 && `(Showing 1–${Math.min(6, searchedJobsList.length)})`}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenJobsSearch) onOpenJobsSearch(jobSearchText);
+                  else if (onOpenResumeCheck) onOpenResumeCheck(jobSearchText);
+                }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#4F46E5',
+                  fontWeight: 600,
+                  fontSize: '13.5px',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '4px 8px'
+                }}
+              >
+                View all ({searchedTotalCount > 0 ? searchedTotalCount.toLocaleString('en-IN') : '38,500+'}) jobs →
+              </button>
+            </div>
 
             {isSearchingJobs ? (
               <div style={{ textAlign: 'center', padding: '50px 20px', color: '#6B7280' }}>
@@ -613,8 +914,9 @@ export default function LandingPage({
               </div>
             ) : searchedJobsList.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '40px 20px', background: '#fff', borderRadius: '16px', border: '1px solid #E5E7EB' }}>
-                <h4 style={{ margin: '0 0 8px', fontSize: '16px', color: '#111827' }}>No jobs found matching "{jobSearchText}"</h4>
-                <p style={{ margin: '0 0 16px', fontSize: '13.5px', color: '#6B7280' }}>Try searching for another role or show all verified jobs.</p>
+                <div style={{ fontSize: '32px', marginBottom: '8px' }}>🔍</div>
+                <h4 style={{ margin: '0 0 8px', fontSize: '18px', color: '#111827', fontWeight: 700 }}>Not Found — No jobs found matching "{jobSearchText}"</h4>
+                <p style={{ margin: '0 0 16px', fontSize: '14px', color: '#6B7280' }}>Data nahi mila. Try searching for another role or show all verified jobs.</p>
                 <button
                   type="button"
                   style={{
@@ -626,14 +928,17 @@ export default function LandingPage({
                     fontWeight: 600,
                     cursor: 'pointer'
                   }}
-                  onClick={() => handleHeroSearch('')}
+                  onClick={() => {
+                    setJobSearchText('');
+                    handleHeroSearch('');
+                  }}
                 >
-                  Show All Jobs
+                  Show All Verified Jobs
                 </button>
               </div>
             ) : (
               <div className="list">
-                {searchedJobsList.slice(0, 4).map((job) => {
+                {searchedJobsList.slice(0, 6).map((job) => {
                   const isDescOpen = !!expandedDescs[job.id];
                   const isApplied = !!appliedJobIds[job.id];
                   const match = evaluateJobMatch(job);
@@ -703,8 +1008,11 @@ export default function LandingPage({
 
                         {isDescOpen && (
                           <div className="job-full-desc">
-                            <p style={{ margin: 0 }}>{job.description}</p>
-                            <div style={{ marginTop: 8, fontSize: '12px', color: '#6B7280' }}>
+                            <div
+                              className="job-desc-rich-body"
+                              dangerouslySetInnerHTML={{ __html: formatJobDescriptionHtml(job.description) }}
+                            />
+                            <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #E5E7EB', fontSize: '12px', color: '#6B7280' }}>
                               <b>Location:</b> {job.location} | <b>Mode:</b> {job.mode} | <b>Type:</b> {job.type}
                             </div>
                           </div>
@@ -1194,8 +1502,8 @@ export default function LandingPage({
 
       {/* PRICING */}
       <div className="pricing-section" id="pricingSection">
-        <p className="eyebrow">Free vs Paid</p>
-        <h3 className="sec-title">What's free, and what's worth paying for</h3>
+        <p className="eyebrow">Pricing Plans</p>
+        <h3 className="sec-title">Simple, transparent pricing</h3>
 
         <div className="price-tabs">
           <div
@@ -1203,7 +1511,7 @@ export default function LandingPage({
             data-c={freelancersEnabled ? 'freelancer' : 'candidate'}
             onClick={() => setPricingTab(freelancersEnabled ? 'freelancer' : 'candidate')}
           >
-            {freelancersEnabled ? 'Freelancer' : 'Candidate'}
+            {freelancersEnabled ? 'Freelancer / Candidate' : 'Candidate'}
           </div>
           <div
             className={`price-tab ${pricingTab === 'recruiter' ? 'active' : ''}`}
@@ -1214,55 +1522,120 @@ export default function LandingPage({
           </div>
         </div>
 
-        <div className="price-card">
-          <div className="price-cols">
-            <div className="price-col free">
-              <div className="price-col-lbl">Free</div>
-              <div className="price-amt">{currentPricing.freeAmt}<span>{currentPricing.freeUnit}</span></div>
-              {currentPricing.free.map((f, i) => (
-                <div key={i} className="price-feat" style={{ color: 'var(--green)' }}>
-                  {CHK}<span style={{ color: 'var(--ink-soft)' }}>{f}</span>
+        {pricingTab !== 'recruiter' ? (
+          <div className="pricing-grid-3">
+            {candidatePlans.map((plan) => {
+              const feats = Array.isArray(plan.features) ? plan.features : [];
+              const isPopular = Boolean(plan.is_popular);
+              return (
+                <div key={plan.id} className={`pricing-card-3 ${isPopular ? 'popular-card' : ''}`}>
+                  {plan.badge && (
+                    <div className="pricing-card-badge">{plan.badge}</div>
+                  )}
+                  <div className="pricing-card-header">
+                    <h4 className="pricing-card-title">{plan.name}</h4>
+                    {plan.description && <p className="pricing-card-desc">{plan.description}</p>}
+                  </div>
+
+                  <div className="pricing-card-price-box">
+                    <div className="pricing-card-price">
+                      <span className="price-val">{plan.price_amount}</span>
+                      <span className="price-dur">{plan.price_unit || 'one-time'}</span>
+                    </div>
+                    {/* USES BADGE */}
+                    <div className="pricing-card-uses">
+                      <span className="uses-target-icon">🎯</span>
+                      <span className="uses-num">{plan.total_uses || 5}</span>
+                      <span className="uses-lbl">Uses / Attempts Included</span>
+                    </div>
+                  </div>
+
+                  <ul className="pricing-card-features">
+                    {feats.map((feat, i) => (
+                      <li key={i} className="pricing-card-feat-item">
+                        <span className="feat-chk">✓</span>
+                        <span>{feat}</span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="pricing-card-cta-box">
+                    <button
+                      type="button"
+                      className={`pricing-card-btn ${isPopular ? 'btn-popular' : 'btn-standard'}`}
+                      onClick={() => {
+                        if (onUpgradePlan) {
+                          onUpgradePlan({
+                            ...plan,
+                            price: plan.price_amount,
+                            price_amount: plan.price_amount,
+                            role: 'candidate',
+                          });
+                        } else {
+                          const isLoggedIn = !!(currentUser || localStorage.getItem('token') || localStorage.getItem('luco_token'));
+                          if (!isLoggedIn) {
+                            onOpenRoleChooser();
+                          }
+                        }
+                      }}
+                    >
+                      {plan.cta_text || `Choose ${plan.name} — ${plan.price_amount}`}
+                    </button>
+                  </div>
                 </div>
-              ))}
-            </div>
-            <div className="price-col premium" style={{ background: currentPricing.tint }}>
-              <div className="premium-badge">{currentPricing.badge || 'WORTH IT'}</div>
-              <div className="price-col-lbl" style={{ color: currentPricing.color }}>Paid</div>
-              <div className="price-amt" style={{ color: currentPricing.color }}>
-                {currentPricing.premAmt}<span style={{ color: currentPricing.color, opacity: 0.7 }}>{currentPricing.premUnit}</span>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="price-card">
+            <div className="price-cols">
+              <div className="price-col free">
+                <div className="price-col-lbl">Free</div>
+                <div className="price-amt">{currentPricing.freeAmt}<span>{currentPricing.freeUnit}</span></div>
+                {currentPricing.free.map((f: string, i: number) => (
+                  <div key={i} className="price-feat" style={{ color: 'var(--green)' }}>
+                    {CHK}<span style={{ color: 'var(--ink-soft)' }}>{f}</span>
+                  </div>
+                ))}
               </div>
-              {currentPricing.prem.map((f, i) => (
-                <div key={i} className="price-feat" style={{ color: currentPricing.color }}>
-                  {CHK}<span style={{ color: 'var(--ink-soft)' }}>{f}</span>
+              <div className="price-col premium" style={{ background: currentPricing.tint }}>
+                <div className="premium-badge">{currentPricing.badge || 'WORTH IT'}</div>
+                <div className="price-col-lbl" style={{ color: currentPricing.color }}>Paid</div>
+                <div className="price-amt" style={{ color: currentPricing.color }}>
+                  {currentPricing.premAmt}<span style={{ color: currentPricing.color, opacity: 0.7 }}>{currentPricing.premUnit}</span>
                 </div>
-              ))}
+                {currentPricing.prem.map((f: string, i: number) => (
+                  <div key={i} className="price-feat" style={{ color: currentPricing.color }}>
+                    {CHK}<span style={{ color: 'var(--ink-soft)' }}>{f}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="price-why" dangerouslySetInnerHTML={{ __html: currentPricing.why }}></div>
+            <div className="price-social">
+              <div className="avatars"><span></span><span></span><span></span></div>
+              {currentPricing.social}
+            </div>
+            <div className="price-cta-row">
+              <button
+                className="price-cta"
+                style={{ background: currentPricing.color }}
+                onClick={() => {
+                  if (onUpgradePlan) {
+                    onUpgradePlan({ ...currentPricing, role: 'recruiter' });
+                    return;
+                  }
+                  const isLoggedIn = !!(currentUser || localStorage.getItem('token') || localStorage.getItem('luco_token'));
+                  if (!isLoggedIn) {
+                    onOpenRoleChooser();
+                  }
+                }}
+              >
+                {currentPricing.cta}
+              </button>
             </div>
           </div>
-          <div className="price-why" dangerouslySetInnerHTML={{ __html: currentPricing.why }}></div>
-          <div className="price-social">
-            <div className="avatars"><span></span><span></span><span></span></div>
-            {currentPricing.social}
-          </div>
-          <div className="price-cta-row">
-            <button
-              className="price-cta"
-              style={{ background: currentPricing.color }}
-              onClick={() => {
-                // Guests get the "I have an account / I want to register" popup from App.handleUpgradePlan
-                if (onUpgradePlan) {
-                  onUpgradePlan({ ...currentPricing, role: pricingTab === 'recruiter' ? 'recruiter' : 'candidate' });
-                  return;
-                }
-                const isLoggedIn = !!(currentUser || localStorage.getItem('token') || localStorage.getItem('luco_token'));
-                if (!isLoggedIn) {
-                  onOpenRoleChooser();
-                }
-              }}
-            >
-              {currentPricing.cta}
-            </button>
-          </div>
-        </div>
+        )}
       </div>
 
       <div className="divider"><div className="line"></div><div className="dot"></div><div className="line rev"></div></div>

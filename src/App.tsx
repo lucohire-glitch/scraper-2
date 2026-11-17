@@ -22,7 +22,7 @@ import PlanChoiceModal from './components/PlanChoiceModal';
 import SitePageView from './components/SitePageView';
 import SiteFooter from './components/SiteFooter';
 import { slugFromHash, pageHref } from './utils/sitePages';
-import { logout, getCurrentUser, getUserRole, getSiteSettings, createPaymentOrder, verifyPaymentSignature, claimGuestPayment, loadRazorpayScript, toggleAutoRenewSubscription } from './api';
+import { logout, getCurrentUser, getUserRole, getSiteSettings, createPaymentOrder, verifyPaymentSignature, claimGuestPayment, loadRazorpayScript, toggleAutoRenewSubscription, fetchCreditBalance, UserCreditBalance } from './api';
 
 const PENDING_PAID_KEY = 'luco_pending_paid_plan';
 
@@ -161,6 +161,36 @@ export default function App() {
     };
   }, []);
 
+  const [creditBalance, setCreditBalance] = useState<UserCreditBalance | null>(null);
+  const [isUsesFinishedModalOpen, setIsUsesFinishedModalOpen] = useState(false);
+
+  const loadCredits = () => {
+    fetchCreditBalance()
+      .then((bal) => {
+        if (bal && bal.success) {
+          setCreditBalance(bal);
+        }
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadCredits();
+    const handleCreditExhausted = () => {
+      setIsUsesFinishedModalOpen(true);
+      loadCredits();
+    };
+    const handleCreditUpdated = () => {
+      loadCredits();
+    };
+    window.addEventListener('luco_credits_exhausted', handleCreditExhausted);
+    window.addEventListener('luco_credits_updated', handleCreditUpdated);
+    return () => {
+      window.removeEventListener('luco_credits_exhausted', handleCreditExhausted);
+      window.removeEventListener('luco_credits_updated', handleCreditUpdated);
+    };
+  }, [currentUser]);
+
   const [isPaymentLoading, setIsPaymentLoading] = useState(false);
   const [pendingPlanToUpgrade, setPendingPlanToUpgrade] = useState<any>(null);
 
@@ -193,9 +223,12 @@ export default function App() {
       }
 
       // 2. Determine price and title
-      let priceNum = 149;
+      let priceNum = 499;
       if (typeof plan?.price === 'number') {
         priceNum = plan.price;
+      } else if (plan?.price_amount) {
+        const match = String(plan.price_amount).match(/\d[\d,]*/);
+        if (match) priceNum = Number(match[0].replace(/,/g, ''));
       } else if (plan?.premAmt) {
         const match = String(plan.premAmt).match(/\d[\d,]*/);
         if (match) priceNum = Number(match[0].replace(/,/g, ''));
@@ -204,8 +237,8 @@ export default function App() {
         if (match) priceNum = Number(match[0].replace(/,/g, ''));
       }
 
-      const planRole = plan?.role || userRole || (pricingTab === 'recruiter' ? 'recruiter' : 'candidate');
-      const planTitle = plan?.name || (plan?.badge ? `Paid (${plan.badge})` : (planRole === 'recruiter' ? 'Recruiter Pro' : 'Freelancer Verified'));
+      const planRole = plan?.category || plan?.role || userRole || (pricingTab === 'recruiter' ? 'recruiter' : 'candidate');
+      const planTitle = plan?.name || (plan?.badge ? `Paid (${plan.badge})` : (planRole === 'recruiter' ? 'Recruiter Pro' : 'Candidate Plan'));
 
       // 3. Create order from backend
       const orderData = await createPaymentOrder({
@@ -240,7 +273,8 @@ export default function App() {
               razorpay_order_id: response.razorpay_order_id,
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature,
-              planName: planTitle
+              planName: planTitle,
+              planId: plan?.id
             });
 
             // Guest payment: remember proof of payment and send user to Sign In / Sign Up
@@ -277,6 +311,7 @@ export default function App() {
                 localStorage.setItem('luco_user', JSON.stringify(updated));
               } catch (e) { }
             }
+            loadCredits();
 
             setUpgradeSuccessModal({
               planName: planTitle,
@@ -1032,7 +1067,28 @@ export default function App() {
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             {currentUser ? (
-              <div style={{ position: 'relative' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {userRole !== 'recruiter' && creditBalance && (creditBalance.hasPlan || (creditBalance.credits_total ?? 0) > 0) && (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      background: (creditBalance.credits_remaining ?? 0) > 0 ? '#EEF2FF' : '#FEF2F2',
+                      color: (creditBalance.credits_remaining ?? 0) > 0 ? '#4F46E5' : '#DC2626',
+                      border: `1px solid ${(creditBalance.credits_remaining ?? 0) > 0 ? '#C7D2FE' : '#FCA5A5'}`,
+                      borderRadius: '16px',
+                      padding: '4px 10px',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                    }}
+                    title="Your remaining scan & check attempts"
+                  >
+                    <span>🎯</span>
+                    <span>{creditBalance.credits_remaining} attempts left</span>
+                  </span>
+                )}
+                <div style={{ position: 'relative' }}>
                 <button
                   type="button"
                   onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
@@ -1113,6 +1169,15 @@ export default function App() {
                         </span>
                       </div>
 
+                      {creditBalance && (creditBalance.hasPlan || (creditBalance.credits_total ?? 0) > 0) && (
+                        <div style={{ padding: '6px 10px', background: '#F8FAFC', borderRadius: '8px', margin: '4px 0 6px', border: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <span style={{ fontSize: '11.5px', color: '#64748B', fontWeight: 600 }}>Attempts left:</span>
+                          <span style={{ fontSize: '12px', fontWeight: 800, color: (creditBalance?.credits_remaining ?? 0) > 0 ? '#4F46E5' : '#DC2626' }}>
+                            {creditBalance.credits_remaining} / {creditBalance.credits_total}
+                          </span>
+                        </div>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
@@ -1175,7 +1240,8 @@ export default function App() {
                   </>
                 )}
               </div>
-            ) : (
+            </div>
+          ) : (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <button
                   type="button"
@@ -1669,6 +1735,90 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
       />
+
+      {/* USES FINISHED / CREDITS EXHAUSTED MODAL */}
+      {isUsesFinishedModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 99999,
+            background: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+          onClick={() => setIsUsesFinishedModalOpen(false)}
+        >
+          <div
+            style={{
+              background: '#FFFFFF',
+              borderRadius: '20px',
+              maxWidth: '460px',
+              width: '100%',
+              padding: '28px 24px',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+              textAlign: 'center',
+              position: 'relative'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: '#FEF2F2', border: '2px solid #FEE2E2', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px', fontSize: '26px' }}>
+              🎯
+            </div>
+            <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#111827', margin: '0 0 8px' }}>
+              Your uses are finished, please upgrade your plan.
+            </h3>
+            <p style={{ fontSize: '14px', color: '#6B7280', lineHeight: 1.5, margin: '0 0 20px' }}>
+              Aapke plan ke attempts complete ho chuke hain (0 attempts left). Naye ATS Resume scans aur checks ke liye apna plan upgrade karein.
+            </p>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setIsUsesFinishedModalOpen(false)}
+                style={{
+                  padding: '10px 18px',
+                  borderRadius: '10px',
+                  border: '1px solid #D1D5DB',
+                  background: '#FFFFFF',
+                  color: '#374151',
+                  fontWeight: 600,
+                  fontSize: '14px',
+                  cursor: 'pointer'
+                }}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsUsesFinishedModalOpen(false);
+                  setIsResumeCheckOpen(false);
+                  setTimeout(() => {
+                    const el = document.getElementById('pricingSection');
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 100);
+                }}
+                style={{
+                  padding: '10px 22px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: 'var(--violet-700, #4F46E5)',
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  fontSize: '14px',
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 12px rgba(79, 70, 229, 0.3)'
+                }}
+              >
+                Upgrade Plan →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
 
 

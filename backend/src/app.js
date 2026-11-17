@@ -11,6 +11,7 @@ import scraperRoutes from './routes/scraperRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
 import pageRoutes from './routes/pageRoutes.js';
 import contactRoutes from './routes/contactRoutes.js';
+import creditRoutes from './routes/creditRoutes.js';
 import { errorHandler } from './middleware/auth.js';
 import { getSiteSettings } from './controllers/adminController.js';
 import { serveUploadedImage } from './controllers/uploadController.js';
@@ -41,6 +42,7 @@ app.use('/api/scraper', scraperRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/pages', pageRoutes);
 app.use('/api/contact', contactRoutes);
+app.use('/api/credits', creditRoutes);
 
 app.use(errorHandler);
 

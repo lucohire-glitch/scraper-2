@@ -170,9 +170,10 @@ export const adminDeleteUser = (role: 'candidate' | 'recruiter', id: number | st
 export interface PlanItem {
   id: number;
   name: string;
-  category: 'freelancer' | 'recruiter' | string;
+  category: 'freelancer' | 'recruiter' | 'candidate' | string;
   price_amount: string;
   price_unit: string;
+  total_uses?: number;
   description?: string;
   features?: string[];
   badge?: string;
@@ -184,6 +185,52 @@ export interface PlanItem {
   created_at?: string;
   updated_at?: string;
 }
+
+export interface UserCreditBalance {
+  success: boolean;
+  hasPlan: boolean;
+  plan: string | null;
+  credits_total: number;
+  credits_used: number;
+  credits_remaining: number;
+  plan_expires_at?: string;
+}
+
+export const fetchCreditBalance = async (email?: string): Promise<UserCreditBalance | null> => {
+  try {
+    const token = typeof window !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('luco_token')) : null;
+    const url = `${API_URL}/credits/balance${email ? `?email=${encodeURIComponent(email)}` : ''}`;
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const res = await fetch(url, { headers });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+};
+
+export const consumeUserCredit = async (payload?: { email?: string; action_type?: string }): Promise<{ success: boolean; credits_remaining?: number; credits_total?: number; message?: string; error?: string; code?: string }> => {
+  const token = typeof window !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('luco_token')) : null;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${API_URL}/credits/consume`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload || {}),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.message || data.error || 'Your uses are finished, please upgrade your plan.');
+  }
+  return data;
+};
+
+export const adminAdjustCredits = (payload: { userId?: number; email?: string; creditsToAdd?: number; setTotalCredits?: number; setRemainingCredits?: number }) =>
+  adminApiRequest<{ success: boolean; message: string; candidate: any }>(
+    '/credits/admin/adjust',
+    { method: 'POST', body: payload }
+  );
 
 export const adminGetPlans = (category?: string) =>
   adminApiRequest<{ success: boolean; stats: any; plans: PlanItem[] }>(
@@ -456,19 +503,119 @@ export interface ScrapedPublicJob {
   created_at?: string;
 }
 
-// 1. Candidate Public Jobs API (Live Jobs on LucoHire)
+export interface JobSuggestionItem {
+  type: 'job' | 'company' | 'skill' | 'location';
+  title: string;
+  count?: number;
+  icon?: string;
+}
+
+export interface JobSuggestionsResponse {
+  success: boolean;
+  query: string;
+  correctedQuery?: string | null;
+  isCorrected?: boolean;
+  suggestions: JobSuggestionItem[];
+  grouped: {
+    jobs: JobSuggestionItem[];
+    companies: JobSuggestionItem[];
+    skills: JobSuggestionItem[];
+    locations: JobSuggestionItem[];
+  };
+}
+
+export interface DynamicFilterOption {
+  id?: string;
+  label: string;
+  value?: string;
+  count?: number;
+}
+
+export interface DynamicJobFiltersResponse {
+  success: boolean;
+  totalJobs: number;
+  categories: DynamicFilterOption[];
+  workModes: DynamicFilterOption[];
+  locations: DynamicFilterOption[];
+  experience: DynamicFilterOption[];
+  employmentTypes: DynamicFilterOption[];
+}
+
+// 1. Candidate Public Jobs API (Live Jobs on LucoHire with Typo-Tolerance & Dynamic Filters)
 export const fetchPublicScrapedJobs = async (
-  params: { search?: string; location?: string; work_mode?: string; limit?: number; offset?: number } = {}
+  params: {
+    search?: string;
+    location?: string;
+    work_mode?: string;
+    category?: string;
+    experience?: string;
+    employment_type?: string;
+    limit?: number;
+    offset?: number;
+  } = {}
 ) => {
   const query = new URLSearchParams();
   if (params.search) query.append('search', params.search);
   if (params.location) query.append('location', params.location);
   if (params.work_mode) query.append('work_mode', params.work_mode);
+  if (params.category) query.append('category', params.category);
+  if (params.experience) query.append('experience', params.experience);
+  if (params.employment_type) query.append('employment_type', params.employment_type);
   if (params.limit) query.append('limit', String(params.limit));
   if (params.offset) query.append('offset', String(params.offset));
 
   const res = await fetch(`${API_URL}/scraper/public-jobs?${query.toString()}`);
-  return (await res.json()) as { success: boolean; jobs: ScrapedPublicJob[]; count: number; totalCount?: number; officialTotalCount?: number };
+  return (await res.json()) as {
+    success: boolean;
+    jobs: ScrapedPublicJob[];
+    count: number;
+    totalCount?: number;
+    officialTotalCount?: number;
+    didYouMean?: string | null;
+    isCorrected?: boolean;
+  };
+};
+
+// 1b. Smart Search Auto-Suggestions API
+export const fetchJobSuggestions = async (q: string): Promise<JobSuggestionsResponse> => {
+  try {
+    const res = await fetch(`${API_URL}/scraper/suggestions?q=${encodeURIComponent(q.trim())}`);
+    if (!res.ok) throw new Error('Failed to fetch suggestions');
+    return (await res.json()) as JobSuggestionsResponse;
+  } catch {
+    return {
+      success: false,
+      query: q,
+      suggestions: [],
+      grouped: { jobs: [], companies: [], skills: [], locations: [] }
+    };
+  }
+};
+
+// 1c. Dynamic Filters Metadata API
+export const fetchDynamicJobFilters = async (params: {
+  category?: string;
+  location?: string;
+  work_mode?: string;
+  experience?: string;
+  employment_type?: string;
+  search?: string;
+} = {}): Promise<DynamicJobFiltersResponse | null> => {
+  try {
+    const query = new URLSearchParams();
+    if (params.category) query.append('category', params.category);
+    if (params.location) query.append('location', params.location);
+    if (params.work_mode) query.append('work_mode', params.work_mode);
+    if (params.experience) query.append('experience', params.experience);
+    if (params.employment_type) query.append('employment_type', params.employment_type);
+    if (params.search) query.append('search', params.search);
+
+    const res = await fetch(`${API_URL}/scraper/filters?${query.toString()}`);
+    if (!res.ok) return null;
+    return (await res.json()) as DynamicJobFiltersResponse;
+  } catch {
+    return null;
+  }
 };
 
 // 2. Admin Scraper APIs

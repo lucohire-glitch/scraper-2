@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import LucoLogo from './LucoLogo';
+import { fetchCreditBalance, UserCreditBalance } from '../api';
 
 export interface SiteNavActions {
   goHome: () => void;
@@ -24,6 +25,15 @@ const icon = (children: React.ReactNode) => (
 /** Header for the footer / service pages. Same look (and same CSS classes) as the home page header. */
 export default function SiteHeader({ freelancersEnabled, currentUser, actions }: SiteHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [creditBalance, setCreditBalance] = useState<UserCreditBalance | null>(null);
+
+  useEffect(() => {
+    if (currentUser) {
+      fetchCreditBalance().then((bal) => {
+        if (bal && bal.success) setCreditBalance(bal);
+      }).catch(() => {});
+    }
+  }, [currentUser]);
 
   // Lock page scroll while the mobile drawer is open + close on Escape
   useEffect(() => {
@@ -101,6 +111,26 @@ export default function SiteHeader({ freelancersEnabled, currentUser, actions }:
           </nav>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {currentUser && creditBalance && (creditBalance.hasPlan || (creditBalance.credits_total ?? 0) > 0) && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  background: (creditBalance.credits_remaining ?? 0) > 0 ? '#EEF2FF' : '#FEF2F2',
+                  color: (creditBalance.credits_remaining ?? 0) > 0 ? '#4F46E5' : '#DC2626',
+                  border: `1px solid ${(creditBalance.credits_remaining ?? 0) > 0 ? '#C7D2FE' : '#FCA5A5'}`,
+                  borderRadius: '16px',
+                  padding: '4px 10px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                }}
+                title="Your remaining scan & check attempts"
+              >
+                <span>🎯</span>
+                <span>{creditBalance.credits_remaining} attempts left</span>
+              </span>
+            )}
             {currentUser ? (
               <button
                 type="button"

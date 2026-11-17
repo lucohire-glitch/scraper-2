@@ -108,9 +108,36 @@ async function extractResumeTextFromBase64(resume_base64, fallbackText = '') {
 
 export async function analyzeResume(req, res) {
   try {
-    let { resume_text, resume_name, job_description, resume_base64, is_build_resume, candidate_profile } = req.body || {};
+    let { resume_text, resume_name, job_description, resume_base64, is_build_resume, candidate_profile, email } = req.body || {};
     const user = req.user || null;
     const targetUser = candidate_profile || user || null;
+    const candidateEmail = (user?.email || email || candidate_profile?.email || '').trim().toLowerCase();
+
+    // Usage check for paid users
+    let candRow = null;
+    if (user?.id) {
+      const cRes = await pool.query('SELECT id, email, is_paid, plan, credits_total, credits_used, credits_remaining FROM candidates WHERE id = $1', [user.id]).catch(() => ({ rows: [] }));
+      candRow = cRes.rows[0];
+    }
+    if (!candRow && candidateEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidateEmail)) {
+      const cRes = await pool.query('SELECT id, email, is_paid, plan, credits_total, credits_used, credits_remaining FROM candidates WHERE LOWER(email) = LOWER($1)', [candidateEmail]).catch(() => ({ rows: [] }));
+      candRow = cRes.rows[0];
+    }
+
+    if (candRow && candRow.is_paid) {
+      const remaining = Number(candRow.credits_remaining) || 0;
+      if (remaining <= 0) {
+        return res.status(403).json({
+          success: false,
+          code: 'CREDITS_EXHAUSTED',
+          error: 'Your uses are finished, please upgrade your plan.',
+          message: 'Your uses are finished, please upgrade your plan.',
+          credits_exhausted: true,
+          credits_remaining: 0,
+          credits_total: Number(candRow.credits_total) || 0,
+        });
+      }
+    }
 
     const fName = (resume_name || '').toLowerCase();
     const isBuild = Boolean(is_build_resume || fName.includes('profile-resume'));
@@ -211,9 +238,48 @@ export async function analyzeResume(req, res) {
       }
     }
 
+    // Auto-decrease uses for candidate if they have an active plan
+    let updatedRemaining = candRow ? Number(candRow.credits_remaining) : null;
+    let updatedTotal = candRow ? Number(candRow.credits_total) : null;
+
+    if (candRow && candRow.is_paid && (Number(candRow.credits_remaining) || 0) > 0) {
+      const newRem = Math.max(0, (Number(candRow.credits_remaining) || 0) - 1);
+      const newUsed = (Number(candRow.credits_used) || 0) + 1;
+      await pool.query(
+        'UPDATE candidates SET credits_remaining = $1, credits_used = $2 WHERE id = $3',
+        [newRem, newUsed, candRow.id]
+      ).catch((e) => console.warn('Could not update candidate credits_remaining:', e.message));
+      updatedRemaining = newRem;
+      updatedTotal = Number(candRow.credits_total) || 0;
+
+      // Update user_credits active purchase record if exists
+      await pool.query(
+        `UPDATE user_credits 
+         SET remaining_credits = GREATEST(0, remaining_credits - 1),
+             used_credits = used_credits + 1,
+             updated_at = now()
+         WHERE id = (
+           SELECT id FROM user_credits 
+           WHERE (user_id = $1 OR LOWER(user_email) = $2) AND remaining_credits > 0 
+           ORDER BY id ASC LIMIT 1
+         )`,
+        [candRow.id, candRow.email.toLowerCase()]
+      ).catch(() => {});
+
+      // Log usage to usage_logs
+      await pool.query(
+        `INSERT INTO usage_logs (user_id, user_email, action_type, credits_deducted, credits_before, credits_after, metadata)
+         VALUES ($1, $2, 'resume_analysis', 1, $3, $4, $5)`,
+        [candRow.id, candRow.email, Number(candRow.credits_remaining) || 0, newRem, JSON.stringify({ resume_name: resume_name || 'Resume Scan' })]
+      ).catch(() => {});
+    }
+
     return res.json({
       success: true,
       analysis,
+      credits_remaining: updatedRemaining,
+      credits_total: updatedTotal,
+      has_paid_plan: Boolean(candRow?.is_paid),
     });
   } catch (err) {
     console.error('[AI RESUME] Analysis error:', err);

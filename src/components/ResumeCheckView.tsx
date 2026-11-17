@@ -1,6 +1,14 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import './ResumeCheckView.css';
-import { fetchPublicScrapedJobs, ScrapedPublicJob } from '../api';
+import { formatJobDescriptionHtml } from '../utils/richText';
+import {
+  fetchPublicScrapedJobs,
+  ScrapedPublicJob,
+  fetchJobSuggestions,
+  fetchDynamicJobFilters,
+  JobSuggestionItem,
+  DynamicJobFiltersResponse
+} from '../api';
 
 export interface JobItem {
   id: string;
@@ -184,6 +192,17 @@ export const DEFAULT_JOBS: JobItem[] = [
   }
 ];
 
+export const CATEGORIES_LIST = [
+  { id: 'all', label: 'All Roles', icon: '🌟' },
+  { id: 'technology', label: 'Technology & Eng', icon: '💻' },
+  { id: 'design', label: 'UI/UX & Design', icon: '🎨' },
+  { id: 'product', label: 'Product & Growth', icon: '🚀' },
+  { id: 'marketing', label: 'Marketing & Content', icon: '📢' },
+  { id: 'finance', label: 'Finance & Accounts', icon: '📊' },
+  { id: 'sales', label: 'Sales & BD', icon: '💼' },
+  { id: 'hr', label: 'HR & People', icon: '👥' },
+];
+
 const ITEMS_PER_PAGE = 5;
 
 export default function ResumeCheckView({
@@ -203,9 +222,23 @@ export default function ResumeCheckView({
   onUpgradePlan
 }: any) {
   const [searchQuery, setSearchQuery] = useState<string>(() => (typeof initialSearch === 'string' ? initialSearch : ''));
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [locationFilter, setLocationFilter] = useState<'all' | 'Remote' | 'Hybrid' | 'Onsite'>('all');
   const [expFilter, setExpFilter] = useState<'all' | '0-2 yrs' | '2+ yrs' | '5+ yrs'>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'Full-time' | 'Contract'>('all');
+
+  const [suggestions, setSuggestions] = useState<JobSuggestionItem[]>([]);
+  const [groupedSuggestions, setGroupedSuggestions] = useState<{
+    jobs: JobSuggestionItem[];
+    companies: JobSuggestionItem[];
+    skills: JobSuggestionItem[];
+    locations: JobSuggestionItem[];
+  }>({ jobs: [], companies: [], skills: [], locations: [] });
+  const [isSuggestionsOpen, setIsSuggestionsOpen] = useState<boolean>(false);
+  const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState<number>(-1);
+  const [didYouMean, setDidYouMean] = useState<string | null>(null);
+  const [dynamicFiltersData, setDynamicFiltersData] = useState<DynamicJobFiltersResponse | null>(null);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [totalDbCount, setTotalDbCount] = useState<number>(0);
@@ -304,19 +337,124 @@ export default function ResumeCheckView({
     }
   }, [initialSearch]);
 
-  // Sync with live database scraped jobs (46,550+ verified jobs)
+  // Fetch dynamic filter counts on mount or when category/work mode changes
+  useEffect(() => {
+    fetchDynamicJobFilters({
+      category: categoryFilter !== 'all' ? categoryFilter : undefined,
+      work_mode: locationFilter !== 'all' ? locationFilter : undefined,
+      search: searchQuery.trim() || undefined
+    }).then((res) => {
+      if (res && res.success) {
+        setDynamicFiltersData(res);
+      }
+    }).catch(() => { });
+  }, [categoryFilter, locationFilter, searchQuery]);
+
+  // Debounced auto-suggestions fetch while typing (instant < 5ms backend trie cache)
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setSuggestions([]);
+      setGroupedSuggestions({ jobs: [], companies: [], skills: [], locations: [] });
+      setIsSuggestionsOpen(false);
+      return;
+    }
+
+    let isCancelled = false;
+    const timer = setTimeout(() => {
+      fetchJobSuggestions(q).then((res) => {
+        if (isCancelled) return;
+        if (res && res.suggestions && res.suggestions.length > 0) {
+          setSuggestions(res.suggestions);
+          setGroupedSuggestions(res.grouped || { jobs: [], companies: [], skills: [], locations: [] });
+          setIsSuggestionsOpen(true);
+        } else {
+          setSuggestions([]);
+          setGroupedSuggestions({ jobs: [], companies: [], skills: [], locations: [] });
+          setIsSuggestionsOpen(false);
+        }
+      }).catch(() => { });
+    }, 180);
+
+    return () => {
+      isCancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  // Flat list of suggestions for keyboard arrow key navigation
+  const flatSuggestions = useMemo(() => {
+    const list: JobSuggestionItem[] = [];
+    if (groupedSuggestions.jobs?.length) list.push(...groupedSuggestions.jobs);
+    if (groupedSuggestions.companies?.length) list.push(...groupedSuggestions.companies);
+    if (groupedSuggestions.skills?.length) list.push(...groupedSuggestions.skills);
+    if (groupedSuggestions.locations?.length) list.push(...groupedSuggestions.locations);
+    return list.length > 0 ? list : suggestions;
+  }, [groupedSuggestions, suggestions]);
+
+  useEffect(() => {
+    setSelectedSuggestionIndex(-1);
+  }, [searchQuery, suggestions]);
+
+  // Keyboard navigation on search input (ArrowUp, ArrowDown, Enter, Escape)
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!isSuggestionsOpen && flatSuggestions.length > 0) {
+        setIsSuggestionsOpen(true);
+        setSelectedSuggestionIndex(0);
+      } else if (flatSuggestions.length > 0) {
+        setSelectedSuggestionIndex((prev) => (prev + 1) % flatSuggestions.length);
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (flatSuggestions.length > 0) {
+        setSelectedSuggestionIndex((prev) => (prev <= 0 ? flatSuggestions.length - 1 : prev - 1));
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (isSuggestionsOpen && selectedSuggestionIndex >= 0 && selectedSuggestionIndex < flatSuggestions.length) {
+        const chosen = flatSuggestions[selectedSuggestionIndex];
+        handleSelectSuggestion(chosen.title);
+      } else {
+        setIsSuggestionsOpen(false);
+      }
+    } else if (e.key === 'Escape') {
+      setIsSuggestionsOpen(false);
+      setSelectedSuggestionIndex(-1);
+    }
+  };
+
+  // Click outside to close auto-suggestions dropdown
+  useEffect(() => {
+    const handleClickOutside = (evt: MouseEvent) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(evt.target as Node)) {
+        setIsSuggestionsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Sync with live database scraped jobs (with typo-tolerance, trigram search, dynamic categories)
   useEffect(() => {
     let isCancelled = false;
     const timer = setTimeout(() => {
       setIsLoadingJobs(true);
       fetchPublicScrapedJobs({
         search: searchQuery.trim() || undefined,
+        category: categoryFilter !== 'all' ? categoryFilter : undefined,
         work_mode: locationFilter !== 'all' ? locationFilter : undefined,
+        experience: expFilter !== 'all' ? expFilter : undefined,
+        employment_type: typeFilter !== 'all' ? typeFilter : undefined,
         limit: 100,
         offset: 0
       })
         .then((res) => {
           if (isCancelled) return;
+          if (res) {
+            setDidYouMean(res.isCorrected && res.didYouMean ? res.didYouMean : null);
+          }
           if (res && res.jobs && Array.isArray(res.jobs) && res.jobs.length > 0) {
             const mapped: JobItem[] = res.jobs.map((j: ScrapedPublicJob, idx: number) => {
               const companyName = j.company || 'Tech Employer';
@@ -365,7 +503,7 @@ export default function ResumeCheckView({
             setLiveJobs(sorted);
             setTotalDbCount(res.totalCount || sorted.length);
           } else {
-            if (!searchQuery && locationFilter === 'all') {
+            if (!searchQuery && locationFilter === 'all' && categoryFilter === 'all') {
               setLiveJobs(DEFAULT_JOBS);
               setTotalDbCount(DEFAULT_JOBS.length);
             } else {
@@ -376,25 +514,30 @@ export default function ResumeCheckView({
         })
         .catch(() => {
           if (!isCancelled) {
-            setLiveJobs(DEFAULT_JOBS);
-            setTotalDbCount(DEFAULT_JOBS.length);
+            if (searchQuery.trim()) {
+              setLiveJobs([]);
+              setTotalDbCount(0);
+            } else {
+              setLiveJobs(DEFAULT_JOBS);
+              setTotalDbCount(DEFAULT_JOBS.length);
+            }
           }
         })
         .finally(() => {
           if (!isCancelled) setIsLoadingJobs(false);
         });
-    }, 280);
+    }, 180);
 
     return () => {
       isCancelled = true;
       clearTimeout(timer);
     };
-  }, [searchQuery, locationFilter, candidateSkills]);
+  }, [searchQuery, categoryFilter, locationFilter, expFilter, typeFilter, candidateSkills]);
 
   // Reset to page 1 whenever filters or query change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, locationFilter, expFilter, typeFilter]);
+  }, [searchQuery, categoryFilter, locationFilter, expFilter, typeFilter]);
 
   const toggleExpandCard = (id: string) => {
     setExpandedCards((prev) => ({
@@ -535,11 +678,26 @@ export default function ResumeCheckView({
     setTypeFilter(cycle[nextIdx]);
   };
 
+  const handleSelectSuggestion = (text: string) => {
+    setSearchQuery(text);
+    setIsSuggestionsOpen(false);
+    setDidYouMean(null);
+  };
+
+  const handleClearSearch = () => {
+    setSearchQuery('');
+    setDidYouMean(null);
+    setIsSuggestionsOpen(false);
+  };
+
   const resetFilters = () => {
     setSearchQuery('');
+    setCategoryFilter('all');
     setLocationFilter('all');
     setExpFilter('all');
     setTypeFilter('all');
+    setDidYouMean(null);
+    setIsSuggestionsOpen(false);
   };
 
   // Generate page numbers array with ellipses
@@ -588,8 +746,30 @@ export default function ResumeCheckView({
             </span>
           </div>
 
+          {/* DYNAMIC CATEGORY PILLS */}
+          <div className="dynamic-category-pills">
+            {CATEGORIES_LIST.map((cat) => {
+              let countDisplay: string | null = null;
+              if (dynamicFiltersData?.categories) {
+                const match = dynamicFiltersData.categories.find(c => c.id === cat.id || c.value === cat.id);
+                if (match?.count) countDisplay = match.count.toLocaleString('en-IN');
+              }
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  className={`dynamic-category-pill ${categoryFilter === cat.id ? 'active' : ''}`}
+                  onClick={() => setCategoryFilter(cat.id)}
+                >
+                  <span>{cat.icon} {cat.label}</span>
+                  {countDisplay && <span className="dynamic-pill-count">{countDisplay}</span>}
+                </button>
+              );
+            })}
+          </div>
+
           <div className="search-controls-row">
-            <div className="srch">
+            <div className="srch" ref={searchContainerRef}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6B7280" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none' }}>
                 <circle cx="11" cy="11" r="7" />
                 <path d="m20 20-3.5-3.5" />
@@ -597,19 +777,116 @@ export default function ResumeCheckView({
               <input
                 type="search"
                 aria-label="Search jobs"
-                placeholder="Skill or job title, e.g. UX Designer, Frontend, Manager..."
+                placeholder="Search job title, skills, company (e.g. React, Accountant, Google)..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                onFocus={() => {
+                  if (suggestions.length > 0) setIsSuggestionsOpen(true);
+                }}
+                onKeyDown={handleSearchKeyDown}
               />
               {Boolean(searchQuery) && (
                 <button
+                  type="button"
                   className="clear-srch"
-                  onClick={() => setSearchQuery('')}
+                  onClick={handleClearSearch}
                   title="Clear search"
                   aria-label="Clear search"
                 >
                   ✕
                 </button>
+              )}
+
+              {/* SMART AUTO-SUGGESTIONS DROPDOWN WITH KEYBOARD KEYS NAVIGATION */}
+              {isSuggestionsOpen && suggestions.length > 0 && (
+                <div className="smart-suggestions-dropdown" role="listbox">
+                  {groupedSuggestions.jobs && groupedSuggestions.jobs.length > 0 && (
+                    <div>
+                      <div className="suggestion-group-title">Roles &amp; Positions</div>
+                      {groupedSuggestions.jobs.map((item, idx) => {
+                        const isSelected = selectedSuggestionIndex >= 0 && flatSuggestions[selectedSuggestionIndex]?.title === item.title;
+                        return (
+                          <div
+                            key={`s-job-${idx}`}
+                            className={`suggestion-item ${isSelected ? 'selected' : ''}`}
+                            onClick={() => handleSelectSuggestion(item.title)}
+                          >
+                            <div className="suggestion-item-left">
+                              <span className="suggestion-item-icon">💼</span>
+                              <span className="suggestion-item-title">{item.title}</span>
+                            </div>
+                            {item.count ? <span className="suggestion-item-count">{item.count} jobs</span> : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {groupedSuggestions.companies && groupedSuggestions.companies.length > 0 && (
+                    <div>
+                      <div className="suggestion-group-title">Companies</div>
+                      {groupedSuggestions.companies.map((item, idx) => {
+                        const isSelected = selectedSuggestionIndex >= 0 && flatSuggestions[selectedSuggestionIndex]?.title === item.title;
+                        return (
+                          <div
+                            key={`s-co-${idx}`}
+                            className={`suggestion-item ${isSelected ? 'selected' : ''}`}
+                            onClick={() => handleSelectSuggestion(item.title)}
+                          >
+                            <div className="suggestion-item-left">
+                              <span className="suggestion-item-icon">🏢</span>
+                              <span className="suggestion-item-title">{item.title}</span>
+                            </div>
+                            {item.count ? <span className="suggestion-item-count">{item.count} openings</span> : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {groupedSuggestions.skills && groupedSuggestions.skills.length > 0 && (
+                    <div>
+                      <div className="suggestion-group-title">Skills &amp; Keywords</div>
+                      {groupedSuggestions.skills.map((item, idx) => {
+                        const isSelected = selectedSuggestionIndex >= 0 && flatSuggestions[selectedSuggestionIndex]?.title === item.title;
+                        return (
+                          <div
+                            key={`s-sk-${idx}`}
+                            className={`suggestion-item ${isSelected ? 'selected' : ''}`}
+                            onClick={() => handleSelectSuggestion(item.title)}
+                          >
+                            <div className="suggestion-item-left">
+                              <span className="suggestion-item-icon">⚡</span>
+                              <span className="suggestion-item-title">{item.title}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {groupedSuggestions.locations && groupedSuggestions.locations.length > 0 && (
+                    <div>
+                      <div className="suggestion-group-title">Locations</div>
+                      {groupedSuggestions.locations.map((item, idx) => {
+                        const isSelected = selectedSuggestionIndex >= 0 && flatSuggestions[selectedSuggestionIndex]?.title === item.title;
+                        return (
+                          <div
+                            key={`s-loc-${idx}`}
+                            className={`suggestion-item ${isSelected ? 'selected' : ''}`}
+                            onClick={() => handleSelectSuggestion(item.title)}
+                          >
+                            <div className="suggestion-item-left">
+                              <span className="suggestion-item-icon">📍</span>
+                              <span className="suggestion-item-title">{item.title}</span>
+                            </div>
+                            {item.count ? <span className="suggestion-item-count">{item.count} jobs</span> : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
@@ -641,6 +918,80 @@ export default function ResumeCheckView({
               </button>
             </div>
           </div>
+
+          {/* "DID YOU MEAN" BANNER IF TYPO WAS AUTO-EXPANDED / CORRECTED */}
+          {didYouMean && didYouMean.toLowerCase() !== searchQuery.trim().toLowerCase() && (
+            <div className="did-you-mean-banner">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none' }}>
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+              <span>
+                Showing matching jobs. Did you mean:{' '}
+                <strong
+                  className="did-you-mean-link"
+                  onClick={() => handleSelectSuggestion(didYouMean)}
+                >
+                  {didYouMean}
+                </strong>
+                ?
+              </span>
+            </div>
+          )}
+
+          {/* ACTIVE FILTER TAGS ROW */}
+          {(categoryFilter !== 'all' || locationFilter !== 'all' || expFilter !== 'all' || typeFilter !== 'all' || Boolean(searchQuery)) && (
+            <div className="active-filters-bar">
+              <span style={{ fontSize: '12px', color: '#6B7280', fontWeight: 600 }}>Active Filters:</span>
+              {categoryFilter !== 'all' && (
+                <span className="active-filter-tag">
+                  Category: {CATEGORIES_LIST.find(c => c.id === categoryFilter)?.label || categoryFilter}
+                  <button type="button" className="active-filter-remove" onClick={() => setCategoryFilter('all')} title="Remove category filter">✕</button>
+                </span>
+              )}
+              {locationFilter !== 'all' && (
+                <span className="active-filter-tag">
+                  Location: {locationFilter}
+                  <button type="button" className="active-filter-remove" onClick={() => setLocationFilter('all')} title="Remove location filter">✕</button>
+                </span>
+              )}
+              {expFilter !== 'all' && (
+                <span className="active-filter-tag">
+                  Exp: {expFilter}
+                  <button type="button" className="active-filter-remove" onClick={() => setExpFilter('all')} title="Remove experience filter">✕</button>
+                </span>
+              )}
+              {typeFilter !== 'all' && (
+                <span className="active-filter-tag">
+                  Type: {typeFilter}
+                  <button type="button" className="active-filter-remove" onClick={() => setTypeFilter('all')} title="Remove job type filter">✕</button>
+                </span>
+              )}
+              {Boolean(searchQuery) && (
+                <span className="active-filter-tag">
+                  Search: "{searchQuery}"
+                  <button type="button" className="active-filter-remove" onClick={handleClearSearch} title="Clear search keyword">✕</button>
+                </span>
+              )}
+              <button
+                type="button"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#4F46E5',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  marginLeft: '4px'
+                }}
+                onClick={resetFilters}
+              >
+                Clear all
+              </button>
+            </div>
+          )}
         </header>
 
         {/* RESULTS COUNT & PAGINATION SUMMARY */}
@@ -657,10 +1008,18 @@ export default function ResumeCheckView({
 
         {/* JOB CARDS LIST */}
         <div className="list">
-          {paginatedJobs.length === 0 ? (
+          {isLoadingJobs ? (
+            <div className="empty-state" style={{ padding: '40px 20px', textAlign: 'center' }}>
+              <div style={{ fontSize: '28px', marginBottom: '10px' }}>⏳</div>
+              <h4 style={{ margin: '0 0 6px', fontSize: '16px', color: '#111827' }}>Searching jobs...</h4>
+              <p style={{ margin: 0, color: '#6B7280', fontSize: '13.5px' }}>
+                {searchQuery ? `Finding opportunities matching "${searchQuery}"` : 'Loading latest verified jobs...'}
+              </p>
+            </div>
+          ) : paginatedJobs.length === 0 ? (
             <div className="empty-state">
-              <h4>No matching jobs found</h4>
-              <p>We couldn't find any jobs matching "{searchQuery}". Try searching another title or clearing filters.</p>
+              <h4>Not Found — No matching jobs found</h4>
+              <p>We couldn't find any jobs matching "{searchQuery}". Data nahi mila. Try searching another title or clearing filters.</p>
               <button className="reset-btn" onClick={resetFilters}>
                 Reset all filters
               </button>
@@ -737,8 +1096,11 @@ export default function ResumeCheckView({
 
                     {isDescOpen && (
                       <div className="job-full-desc">
-                        <p style={{ margin: 0 }}>{job.description}</p>
-                        <div style={{ marginTop: 8, fontSize: '12px', color: '#6B7280' }}>
+                        <div
+                          className="job-desc-rich-body"
+                          dangerouslySetInnerHTML={{ __html: formatJobDescriptionHtml(job.description) }}
+                        />
+                        <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #E5E7EB', fontSize: '12px', color: '#6B7280' }}>
                           <b>Location:</b> {job.location} | <b>Mode:</b> {job.mode} | <b>Type:</b> {job.type}
                         </div>
                       </div>
