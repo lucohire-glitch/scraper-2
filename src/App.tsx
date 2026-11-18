@@ -21,6 +21,7 @@ import UpgradeSuccessModal from './components/UpgradeSuccessModal';
 import PlanChoiceModal from './components/PlanChoiceModal';
 import SitePageView from './components/SitePageView';
 import SiteFooter from './components/SiteFooter';
+import LiveStatsTopBar from './components/LiveStatsTopBar';
 import { slugFromHash, pageHref } from './utils/sitePages';
 import { logout, getCurrentUser, getUserRole, getSiteSettings, createPaymentOrder, verifyPaymentSignature, claimGuestPayment, loadRazorpayScript, toggleAutoRenewSubscription, fetchCreditBalance, UserCreditBalance } from './api';
 
@@ -828,6 +829,7 @@ export default function App() {
   if (isResumeCheckOpen) {
     return (
       <>
+        <LiveStatsTopBar />
         <ResumeAnalyzerView
           currentUser={currentUser}
           userRole={userRole}
@@ -1015,6 +1017,7 @@ export default function App() {
 
   return (
     <div className="app landing-desktop-app">
+      <LiveStatsTopBar />
       {/* HEADER */}
       <header className="header">
         <div className="header-inner">

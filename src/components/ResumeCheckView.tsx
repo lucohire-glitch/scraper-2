@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import './ResumeCheckView.css';
 import { formatJobDescriptionHtml } from '../utils/richText';
+import LiveStatsTopBar from './LiveStatsTopBar';
 import {
   fetchPublicScrapedJobs,
   ScrapedPublicJob,
@@ -723,6 +724,7 @@ export default function ResumeCheckView({
 
   return (
     <div className="luco-jobsearch-wrap" id="jobsTopSection">
+      <LiveStatsTopBar />
       <div className="pg">
         {/* TOP SEARCH & CONTROLS HEADER */}
         <header className="hd">

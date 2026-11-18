@@ -49,6 +49,12 @@ export async function initSchema() {
       value JSONB NOT NULL,
       updated_at TIMESTAMPTZ DEFAULT now()
     );
+    CREATE TABLE IF NOT EXISTS visitor_pings (
+      id TEXT PRIMARY KEY,
+      ip_address TEXT,
+      last_seen_at TIMESTAMPTZ DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_visitor_pings_seen ON visitor_pings (last_seen_at);
     CREATE TABLE IF NOT EXISTS payments (
       id SERIAL PRIMARY KEY,
       user_id INTEGER,

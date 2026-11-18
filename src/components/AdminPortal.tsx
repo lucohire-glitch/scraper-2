@@ -28,6 +28,9 @@ import {
   updateSiteSettings,
   fetchAdminSubscriptions,
   SubscriptionItem,
+  getAdminLiveStatsSettings,
+  updateAdminLiveStatsSettings,
+  LiveStatsAdminSettings,
 } from '../api';
 import LucoLogo from './LucoLogo';
 import './AdminPortal.css';
@@ -104,7 +107,69 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Dashboard & Users list states
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'all' | 'candidates' | 'recruiters' | 'plans' | 'paths' | 'scraper' | 'settings' | 'subscriptions' | 'pages' | 'contact'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'all' | 'candidates' | 'recruiters' | 'plans' | 'paths' | 'scraper' | 'settings' | 'subscriptions' | 'pages' | 'contact' | 'livestats'>('dashboard');
+  
+  // Live Stats Bar Configuration state (Real vs Demo data for website top bar)
+  const [liveStatsMode, setLiveStatsMode] = useState<'real' | 'demo'>('real');
+  const [demoJobsCount, setDemoJobsCount] = useState<number | string>(38500);
+  const [demoVisitorsCount, setDemoVisitorsCount] = useState<number | string>(142);
+  const [demoVisitorsMin, setDemoVisitorsMin] = useState<number | string>(120);
+  const [demoVisitorsMax, setDemoVisitorsMax] = useState<number | string>(250);
+  const [demoUseRange, setDemoUseRange] = useState<boolean>(true);
+  const [realPreview, setRealPreview] = useState<{ jobs: number; jobs_formatted: string; visitors: number; visitors_formatted: string }>({
+    jobs: 17939,
+    jobs_formatted: '17,939',
+    visitors: 1,
+    visitors_formatted: '1',
+  });
+  const [isSavingLiveStats, setIsSavingLiveStats] = useState(false);
+  const [liveStatsSaveMsg, setLiveStatsSaveMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      getAdminLiveStatsSettings()
+        .then(res => {
+          if (res && res.success && res.config) {
+            setLiveStatsMode(res.config.mode || 'real');
+            setDemoJobsCount(res.config.demo_jobs_count ?? 38500);
+            setDemoVisitorsCount(res.config.demo_visitors_count ?? 142);
+            setDemoVisitorsMin(res.config.demo_visitors_min ?? 120);
+            setDemoVisitorsMax(res.config.demo_visitors_max ?? 250);
+            setDemoUseRange(res.config.demo_use_range ?? true);
+            if (res.real_preview) {
+              setRealPreview(res.real_preview);
+            }
+          }
+        })
+        .catch(err => console.warn('Failed to load live stats settings:', err));
+    }
+  }, [isAuthenticated]);
+
+  const handleSaveLiveStats = async () => {
+    setIsSavingLiveStats(true);
+    setLiveStatsSaveMsg(null);
+    try {
+      const res = await updateAdminLiveStatsSettings({
+        mode: liveStatsMode,
+        demo_jobs_count: Number(demoJobsCount) || 38500,
+        demo_visitors_count: Number(demoVisitorsCount) || 142,
+        demo_visitors_min: Number(demoVisitorsMin) || 120,
+        demo_visitors_max: Number(demoVisitorsMax) || 250,
+        demo_use_range: demoUseRange,
+      });
+      if (res && res.success) {
+        if (res.real_preview) setRealPreview(res.real_preview);
+        setLiveStatsSaveMsg({ type: 'success', text: 'Live stats bar settings successfully saved to database!' });
+        setTimeout(() => setLiveStatsSaveMsg(null), 4000);
+      } else {
+        setLiveStatsSaveMsg({ type: 'error', text: 'Failed to save settings' });
+      }
+    } catch (err: any) {
+      setLiveStatsSaveMsg({ type: 'error', text: err.message || 'Error saving settings' });
+    } finally {
+      setIsSavingLiveStats(false);
+    }
+  };
   // Subscriptions & Payment state
   const [subscriptions, setSubscriptions] = useState<SubscriptionItem[]>([]);
   const [isLoadingSubscriptions, setIsLoadingSubscriptions] = useState(false);
@@ -1106,6 +1171,288 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
   const recruiterCount = stats.totalRecruiters || users.filter((u) => u.role === 'recruiter').length;
   const totalUserCount = stats.totalUsers || users.length;
 
+  const renderLiveStatsCard = () => (
+    <div className="admin-card-panel" style={{ marginBottom: 24, border: '1px solid #E2E8F0', background: '#FFFFFF', borderRadius: 16, padding: '24px 26px', boxShadow: '0 4px 12px rgba(15, 23, 42, 0.04)' }}>
+      <div className="admin-panel-header" style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <div className="admin-panel-badge" style={{ background: '#ECFDF5', color: '#059669', borderColor: '#A7F3D0' }}>
+            <Activity size={12} />
+            TOP LIVE BAR ENGINE
+          </div>
+          <h2 className="admin-panel-title" style={{ fontSize: 18, margin: '4px 0 2px' }}>Live Jobs &amp; Live Visitors Display Bar</h2>
+          <p className="admin-panel-subtitle" style={{ fontSize: 13, color: '#64748B' }}>
+            Website ke top par dikhne wale <b>"Live Jobs: X | Live Visitors: Y"</b> bar ka control (Real vs Demo data).
+          </p>
+        </div>
+
+        {/* Live Preview pill */}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+          <div style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 10,
+            background: '#0F172A',
+            color: '#F8FAFC',
+            padding: '7px 14px',
+            borderRadius: 999,
+            fontSize: 12,
+            fontWeight: 500,
+            border: '1px solid #334155'
+          }}>
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22C55E', boxShadow: '0 0 8px #22C55E' }} />
+            <span>Top Bar Preview:</span>
+            <span style={{ color: '#38BDF8', fontWeight: 700 }}>
+              Live Jobs: {liveStatsMode === 'real' ? realPreview.jobs_formatted : (typeof demoJobsCount === 'number' ? Number(demoJobsCount).toLocaleString() : demoJobsCount)}
+            </span>
+            <span style={{ color: '#64748B' }}>|</span>
+            <span style={{ color: '#38BDF8', fontWeight: 700 }}>
+              Live Visitors: {liveStatsMode === 'real' ? realPreview.visitors_formatted : (demoUseRange ? `${demoVisitorsMin}–${demoVisitorsMax}` : demoVisitorsCount)}
+            </span>
+          </div>
+          <span style={{ fontSize: 11, color: '#64748B' }}>
+            Current Mode: <b style={{ color: liveStatsMode === 'real' ? '#16A34A' : '#D97706' }}>{liveStatsMode === 'real' ? 'REAL DATABASE MODE' : 'DEMO MODE'}</b>
+          </span>
+        </div>
+      </div>
+
+      {/* Real vs Demo Mode Switch Buttons */}
+      <div style={{ background: '#F8FAFC', padding: 18, borderRadius: 12, border: '1px solid #E2E8F0', marginBottom: 20 }}>
+        <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10 }}>
+          1. Select Data Source Mode
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
+          <div
+            onClick={() => setLiveStatsMode('real')}
+            style={{
+              cursor: 'pointer',
+              border: liveStatsMode === 'real' ? '2px solid #16A34A' : '1px solid #CBD5E1',
+              background: liveStatsMode === 'real' ? '#F0FDF4' : '#FFFFFF',
+              borderRadius: 12,
+              padding: '14px 16px',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 12,
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <div style={{
+              width: 20,
+              height: 20,
+              borderRadius: '50%',
+              border: liveStatsMode === 'real' ? '6px solid #16A34A' : '2px solid #94A3B8',
+              background: '#fff',
+              marginTop: 2,
+              flexShrink: 0
+            }} />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 14, color: '#0F172A', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span>Real Data (Database)</span>
+                {liveStatsMode === 'real' && <span style={{ background: '#DCFCE7', color: '#15803D', fontSize: 10, padding: '2px 6px', borderRadius: 4, fontWeight: 700 }}>ACTIVE</span>}
+              </div>
+              <p style={{ margin: '4px 0 0', fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
+                Database se asli count aayega. Current active jobs: <b>{realPreview.jobs_formatted}</b> | Active real visitors: <b>{realPreview.visitors_formatted}</b>.
+              </p>
+            </div>
+          </div>
+
+          <div
+            onClick={() => setLiveStatsMode('demo')}
+            style={{
+              cursor: 'pointer',
+              border: liveStatsMode === 'demo' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+              background: liveStatsMode === 'demo' ? '#EEF2FF' : '#FFFFFF',
+              borderRadius: 12,
+              padding: '14px 16px',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 12,
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <div style={{
+              width: 20,
+              height: 20,
+              borderRadius: '50%',
+              border: liveStatsMode === 'demo' ? '6px solid #4F46E5' : '2px solid #94A3B8',
+              background: '#fff',
+              marginTop: 2,
+              flexShrink: 0
+            }} />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 14, color: '#0F172A', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span>Demo Data (Admin Custom)</span>
+                {liveStatsMode === 'demo' && <span style={{ background: '#E0E7FF', color: '#4338CA', fontSize: 10, padding: '2px 6px', borderRadius: 4, fontWeight: 700 }}>ACTIVE</span>}
+              </div>
+              <p style={{ margin: '4px 0 0', fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
+                Admin ka set kiya hua custom number ya range dikhega (e.g. 38,500 jobs aur 120–250 visitors).
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Demo Configuration Fields (Visible when Demo mode is selected) */}
+      {liveStatsMode === 'demo' && (
+        <div style={{ background: '#F8FAFC', padding: 18, borderRadius: 12, border: '1px solid #E2E8F0', marginBottom: 20 }}>
+          <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 12 }}>
+            2. Configure Demo Numbers &amp; Range
+          </label>
+          
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1E293B', marginBottom: 6 }}>
+                Demo Live Jobs Count
+              </label>
+              <input
+                type="number"
+                value={demoJobsCount}
+                onChange={(e) => setDemoJobsCount(e.target.value)}
+                className="admin-field-input"
+                placeholder="e.g. 38500"
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
+              />
+              <span style={{ fontSize: 11, color: '#64748B', marginTop: 4, display: 'block' }}>
+                Website par: <b>Live Jobs: {Number(demoJobsCount || 0).toLocaleString()}</b>
+              </span>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1E293B', marginBottom: 6 }}>
+                Visitors Display Mode
+              </label>
+              <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  onClick={() => setDemoUseRange(true)}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    border: demoUseRange ? '1.5px solid #4F46E5' : '1px solid #CBD5E1',
+                    background: demoUseRange ? '#EEF2FF' : '#fff',
+                    color: demoUseRange ? '#4338CA' : '#475569',
+                    fontWeight: 600,
+                    fontSize: 12,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Dynamic Range (Min–Max)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDemoUseRange(false)}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    border: !demoUseRange ? '1.5px solid #4F46E5' : '1px solid #CBD5E1',
+                    background: !demoUseRange ? '#EEF2FF' : '#fff',
+                    color: !demoUseRange ? '#4338CA' : '#475569',
+                    fontWeight: 600,
+                    fontSize: 12,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Fixed Number
+                </button>
+              </div>
+            </div>
+
+            {demoUseRange ? (
+              <>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1E293B', marginBottom: 6 }}>
+                    Min Visitors Range
+                  </label>
+                  <input
+                    type="number"
+                    value={demoVisitorsMin}
+                    onChange={(e) => setDemoVisitorsMin(e.target.value)}
+                    className="admin-field-input"
+                    placeholder="e.g. 120"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1E293B', marginBottom: 6 }}>
+                    Max Visitors Range
+                  </label>
+                  <input
+                    type="number"
+                    value={demoVisitorsMax}
+                    onChange={(e) => setDemoVisitorsMax(e.target.value)}
+                    className="admin-field-input"
+                    placeholder="e.g. 250"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </>
+            ) : (
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1E293B', marginBottom: 6 }}>
+                  Fixed Live Visitors Count
+                </label>
+                <input
+                  type="number"
+                  value={demoVisitorsCount}
+                  onChange={(e) => setDemoVisitorsCount(e.target.value)}
+                  className="admin-field-input"
+                  placeholder="e.g. 142"
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Action & Save Section */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, paddingTop: 4 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <button
+            type="button"
+            onClick={handleSaveLiveStats}
+            disabled={isSavingLiveStats}
+            style={{
+              background: 'linear-gradient(135deg, #1A52F5 0%, #4F46E5 100%)',
+              color: '#fff',
+              fontWeight: 700,
+              fontSize: 13.5,
+              padding: '10px 22px',
+              borderRadius: 8,
+              border: 'none',
+              cursor: isSavingLiveStats ? 'not-allowed' : 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              boxShadow: '0 2px 8px rgba(79, 70, 229, 0.25)',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            {isSavingLiveStats ? <RefreshCw size={15} className="spin" /> : <Check size={16} />}
+            {isSavingLiveStats ? 'Saving to Database...' : 'Save Live Bar Settings'}
+          </button>
+
+          {liveStatsSaveMsg && (
+            <span style={{
+              fontSize: 13,
+              fontWeight: 600,
+              color: liveStatsSaveMsg.type === 'success' ? '#15803D' : '#DC2626',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4
+            }}>
+              {liveStatsSaveMsg.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+              {liveStatsSaveMsg.text}
+            </span>
+          )}
+        </div>
+
+        <span style={{ fontSize: 11.5, color: '#64748B' }}>
+          ✓ Saved in PostgreSQL database (<code>site_settings</code>). Code badle bina live switch hota hai.
+        </span>
+      </div>
+    </div>
+  );
+
   return (
     <div className="admin-portal-wrapper">
       {/* Sidebar Navigation */}
@@ -1376,6 +1723,25 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
             </div>
             <span className="admin-nav-count" style={{ background: '#EAFBF1', color: '#16A34A', fontSize: 10, fontWeight: 700 }}>LIVE</span>
           </button>
+
+          <button
+            type="button"
+            className={`admin-nav-item ${activeTab === 'livestats' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('livestats');
+              setIsMobileSidebarOpen(false);
+            }}
+          >
+            <div className="admin-nav-left">
+              <span className="admin-nav-icon-badge" style={{ background: 'var(--lavender-50)', color: 'var(--violet-700)' }}>
+                <Activity size={15} />
+              </span>
+              <span>Live Bar Settings</span>
+            </div>
+            <span className="admin-nav-count" style={{ background: liveStatsMode === 'real' ? '#EAFBF1' : '#FEF3C7', color: liveStatsMode === 'real' ? '#16A34A' : '#D97706', fontSize: 10, fontWeight: 700 }}>
+              {liveStatsMode.toUpperCase()}
+            </span>
+          </button>
         </nav>
 
         {/* Sidebar Platform Live Status Mini-Card */}
@@ -1500,6 +1866,8 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                 ? 'Footer Pages'
                 : activeTab === 'contact'
                 ? 'Contact Page'
+                : activeTab === 'livestats'
+                ? 'Live Bar Settings (Live Jobs & Live Visitors)'
                 : 'All Registered Users'}
             </h1>
           </div>
@@ -1625,6 +1993,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
               ======================================================== */}
           {activeTab === 'dashboard' ? (
             <div className="admin-overview-container">
+              {renderLiveStatsCard()}
               {/* Analytics & Visual Graphs Row */}
               <div className="admin-analytics-grid">
                 {/* Visual Registration Trends Graph */}
@@ -2087,6 +2456,10 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                   </div>
                 </div>
               </div>
+            </div>
+          ) : activeTab === 'livestats' ? (
+            <div className="admin-overview-container">
+              {renderLiveStatsCard()}
             </div>
           ) : activeTab === 'pages' ? (
             <AdminPagesManager />

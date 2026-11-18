@@ -1163,3 +1163,75 @@ export const fetchPublicCandidates = async (params: { search?: string; category?
   const res = await fetch(API_URL + '/auth/public-candidates?' + query.toString());
   return (await res.json()) as { success: boolean; candidates: any[]; totalCount: number };
 };
+
+// ==========================================
+// LIVE STATS (JOBS & VISITORS) TOP BAR & ADMIN SETTINGS
+// ==========================================
+
+export interface LiveStatsData {
+  success: boolean;
+  mode: 'real' | 'demo';
+  live_jobs: number;
+  live_jobs_formatted: string;
+  live_visitors: number;
+  live_visitors_formatted: string;
+  updated_at?: string;
+}
+
+export interface LiveStatsAdminSettings {
+  mode: 'real' | 'demo';
+  demo_jobs_count: number;
+  demo_visitors_count: number;
+  demo_visitors_min: number;
+  demo_visitors_max: number;
+  demo_use_range: boolean;
+  updated_at?: string;
+}
+
+export interface LiveStatsAdminResponse {
+  success: boolean;
+  config: LiveStatsAdminSettings;
+  real_preview: {
+    jobs: number;
+    jobs_formatted: string;
+    visitors: number;
+    visitors_formatted: string;
+  };
+  message?: string;
+}
+
+export const fetchLiveStats = async (): Promise<LiveStatsData> => {
+  try {
+    const res = await fetch(`${API_URL}/live-stats`);
+    if (!res.ok) throw new Error('Failed to fetch live stats');
+    return await res.json();
+  } catch {
+    return {
+      success: false,
+      mode: 'demo',
+      live_jobs: 17939,
+      live_jobs_formatted: '17,939',
+      live_visitors: 142,
+      live_visitors_formatted: '142',
+    };
+  }
+};
+
+export const sendVisitorHeartbeat = async (visitorId?: string): Promise<void> => {
+  try {
+    await fetch(`${API_URL}/live-stats/heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitorId }),
+    });
+  } catch {}
+};
+
+export const getAdminLiveStatsSettings = (): Promise<LiveStatsAdminResponse> =>
+  adminApiRequest<LiveStatsAdminResponse>('/live-stats/admin/settings');
+
+export const updateAdminLiveStatsSettings = (data: Partial<LiveStatsAdminSettings>): Promise<LiveStatsAdminResponse> =>
+  adminApiRequest<LiveStatsAdminResponse>('/live-stats/admin/settings', {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });

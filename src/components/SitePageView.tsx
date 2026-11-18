@@ -5,6 +5,7 @@ import { sanitizeRich, toHtml } from '../utils/richText';
 import SiteHeader, { SiteNavActions } from './SiteHeader';
 import SiteFooter, { SiteFooterProps } from './SiteFooter';
 import ContactSection from './ContactSection';
+import LiveStatsTopBar from './LiveStatsTopBar';
 import './RichContent.css';
 
 interface SitePageViewProps {
@@ -46,6 +47,7 @@ export default function SitePageView({ slug, freelancersEnabled, currentUser, na
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#F8FAFC', width: '100%' }}>
+      <LiveStatsTopBar />
       <SiteHeader freelancersEnabled={freelancersEnabled} currentUser={currentUser} actions={navActions} />
 
       {/* Hero Header */}
