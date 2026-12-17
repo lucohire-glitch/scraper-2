@@ -1,10 +1,4 @@
 {
-  "crons": [
-    {
-      "path": "/api/scraper/cron/daily",
-      "schedule": "0 2 * * *"
-    }
-  ],
   "rewrites": [
     {
       "source": "/api/(.*)",
