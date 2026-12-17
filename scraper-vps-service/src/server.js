@@ -268,7 +268,9 @@ app.get('/api/companies', asyncWrap(async (req, res) => {
 app.post('/api/companies/enrich-websites', asyncWrap(async (req, res) => {
   const limit = Math.min(500, Math.max(1, Number(req.body?.limit || 250)));
   const summary = await enrichMissingCompanyWebsites(limit);
-  await pushCleanDataToLucohire().catch(() => null);
+  if (process.env.V2_SERVERLESS !== 'true') {
+    await pushCleanDataToLucohire().catch(() => null);
+  }
   res.json({ success: true, ...summary });
 }));
 
@@ -559,14 +561,18 @@ app.use((err, _req, res, _next) => {
   res.status(status).json({ success: false, error: err?.message || 'Internal scraper server error' });
 });
 
-initDb()
-  .then(() => {
-    app.listen(PORT, () => {
-      console.log(`[LucoHire Scraper VPS Service] Running on http://127.0.0.1:${PORT} (DB=${getDbDriver()}, RateLimit=${getRateLimitMs()}ms)`);
+if (process.env.V2_SERVERLESS !== 'true') {
+  initDb()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`[LucoHire Scraper VPS Service] Running on http://127.0.0.1:${PORT} (DB=${getDbDriver()}, RateLimit=${getRateLimitMs()}ms)`);
+      });
+      startScheduler();
+    })
+    .catch((err) => {
+      console.error('[LucoHire Scraper VPS Service] Failed to initialize DB:', err);
+      process.exit(1);
     });
-    startScheduler();
-  })
-  .catch((err) => {
-    console.error('[LucoHire Scraper VPS Service] Failed to initialize DB:', err);
-    process.exit(1);
-  });
+}
+
+export { app };

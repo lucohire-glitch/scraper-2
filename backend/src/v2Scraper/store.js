@@ -5,8 +5,13 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Store outside backend/src so `node --watch src/server.js` never restarts on data ingest
-const DATA_DIR = path.resolve(__dirname, '../../data/v2-scraper');
-const STORE_PATH = path.join(DATA_DIR, 'ingested_store.json');
+const DEFAULT_DATA_DIR = path.resolve(__dirname, '../../data/v2-scraper');
+const DEFAULT_STORE_PATH = path.join(DEFAULT_DATA_DIR, 'ingested_store.json');
+
+function getStorePath() {
+  const override = String(process.env.V2_INGEST_STORE_PATH || '').trim();
+  return override || DEFAULT_STORE_PATH;
+}
 
 const TRACKING_PARAMS = new Set([
   'utm_source',
@@ -86,8 +91,9 @@ export function hashApplyUrl(rawUrl) {
 }
 
 function loadStore() {
+  const storePath = getStorePath();
   try {
-    if (!fs.existsSync(STORE_PATH)) {
+    if (!fs.existsSync(storePath)) {
       return {
         companies: [],
         jobs: [],
@@ -101,7 +107,7 @@ function loadStore() {
         lastCompanyDedupProof: null,
       };
     }
-    const raw = fs.readFileSync(STORE_PATH, 'utf8');
+    const raw = fs.readFileSync(storePath, 'utf8');
     const parsed = JSON.parse(raw);
     return {
       companies: Array.isArray(parsed.companies) ? parsed.companies : [],
@@ -132,10 +138,11 @@ function loadStore() {
 }
 
 function saveStore(store) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmpPath = `${STORE_PATH}.tmp`;
+  const storePath = getStorePath();
+  fs.mkdirSync(path.dirname(storePath), { recursive: true });
+  const tmpPath = `${storePath}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmpPath, STORE_PATH);
+  fs.renameSync(tmpPath, storePath);
 }
 
 export function ingestCompaniesBatch(inputList = []) {

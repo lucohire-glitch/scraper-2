@@ -2,8 +2,6 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { DatabaseSync } from 'node:sqlite';
-import mysql from 'mysql2/promise';
-import pg from 'pg';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DRIVER = (process.env.DB_DRIVER || 'sqlite').toLowerCase().trim();
@@ -761,6 +759,31 @@ async function seedDefaults() {
   }
 }
 
+export function isDbInitialized() {
+  return Boolean(sqliteDb || mysqlPool || pgPool);
+}
+
+export function checkpointSqlite() {
+  if (DRIVER === 'sqlite' && sqliteDb) {
+    try {
+      sqliteDb.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch {
+      // Ignore checkpoint errors during shutdown/fallback
+    }
+  }
+}
+
+export function resetSqliteConnection() {
+  if (sqliteDb) {
+    try {
+      sqliteDb.close();
+    } catch {
+      // Ignore close error
+    }
+    sqliteDb = null;
+  }
+}
+
 export async function initDb() {
   if (DRIVER === 'sqlite') {
     const rawPath = process.env.SQLITE_PATH || './data/scraper_v2.sqlite';
@@ -768,6 +791,7 @@ export async function initDb() {
     fs.mkdirSync(path.dirname(absPath), { recursive: true });
     sqliteDb = new DatabaseSync(absPath);
   } else if (DRIVER === 'mysql') {
+    const mysql = (await import('mysql2/promise')).default;
     mysqlPool = mysql.createPool({
       host: process.env.MYSQL_HOST || '127.0.0.1',
       port: Number(process.env.MYSQL_PORT || 3306),
@@ -778,6 +802,7 @@ export async function initDb() {
       connectionLimit: 5,
     });
   } else if (DRIVER === 'postgres') {
+    const pg = (await import('pg')).default;
     pgPool = new pg.Pool({
       connectionString: process.env.DATABASE_URL,
       max: 10,
