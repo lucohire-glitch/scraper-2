@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import LucoLogo from './LucoLogo';
+import { LucoBrand } from './LucoLogo';
 import { pageHref } from '../utils/sitePages';
 
 export interface SiteFooterProps {
@@ -40,19 +40,7 @@ export default function SiteFooter({
     <footer className="footer">
       <div className="footer-inner">
         <div className="footer-brand-side">
-          <div
-            className="logo"
-            onClick={onLogoClick}
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}
-          >
-            <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #E5E7EB', flexShrink: 0 }}>
-              <LucoLogo size={20} />
-            </div>
-            <div>
-              <span className="luco">Luco</span>
-              <span className="hire" style={{ color: 'var(--gold)' }}>Hire</span>
-            </div>
-          </div>
+          <LucoBrand variant="dark" size="md" onClick={onLogoClick} />
           <p className="ftag">
             {freelancersEnabled
               ? "India's AI-assisted freelance marketplace to hire verified freelancers online and find freelance jobs that actually pay — fair distribution, WhatsApp-first support."
@@ -60,17 +48,16 @@ export default function SiteFooter({
           </p>
 
           <div className="footer-social">
-            <a href="#facebook" aria-label="Facebook" onClick={(e) => e.preventDefault()}>f</a>
-            <a href="#twitter" aria-label="Twitter" onClick={(e) => e.preventDefault()}>𝕏</a>
-            <a href="#linkedin" aria-label="LinkedIn" onClick={(e) => e.preventDefault()}>in</a>
-            <a href="#instagram" aria-label="Instagram" onClick={(e) => e.preventDefault()}>📷</a>
+            <a href="https://www.linkedin.com/company/lucohire/" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn" title="LucoHire on LinkedIn">in</a>
+            <a href="https://medium.com/@lucohire" target="_blank" rel="noopener noreferrer" aria-label="Medium" title="LucoHire on Medium">M</a>
+            <a href="https://www.quora.com/profile/LUCOHIRE" target="_blank" rel="noopener noreferrer" aria-label="Quora" title="LucoHire on Quora">Q</a>
           </div>
         </div>
 
         <div className="footer-links-side">
           <div className="footer-cols">
             <div className="footer-col">
-              <h5>{freelancersEnabled ? 'For Freelancers' : 'For Candidates'}</h5>
+              <p className="footer-col-heading">{freelancersEnabled ? 'For Freelancers' : 'For Candidates'}</p>
               <a href="#jobs" onClick={act(onFindJobs)}>
                 {freelancersEnabled ? 'Find Freelance Jobs' : 'Find Jobs'}
               </a>
@@ -85,7 +72,7 @@ export default function SiteFooter({
               <a href={pageHref('help-center')}>Help Center</a>
             </div>
             <div className="footer-col">
-              <h5>For Clients &amp; Recruiters</h5>
+              <p className="footer-col-heading">For Clients &amp; Recruiters</p>
               <a href="#post" onClick={act(onPostRequirement)}>Post a Requirement</a>
               <a href="#find" onClick={act(onFindTalent)}>{freelancersEnabled ? 'Find Freelancers' : 'Find Candidates'}</a>
               <a href="#pricing-recruiter" onClick={act(onRecruiterPricing || onPricing)}>
@@ -94,7 +81,7 @@ export default function SiteFooter({
               <a href={pageHref('resources')}>Resources</a>
             </div>
             <div className="footer-col">
-              <h5>Company</h5>
+              <p className="footer-col-heading">Company</p>
               <a href={pageHref('about-us')}>About Us</a>
               <a href={pageHref('privacy-policy')}>Privacy Policy</a>
               <a href={pageHref('terms-conditions')}>Terms &amp; Conditions</a>
@@ -104,7 +91,7 @@ export default function SiteFooter({
           </div>
 
           <div className="footer-news">
-            <h5>Stay Updated</h5>
+            <p className="footer-col-heading">Stay Updated</p>
             <p>{freelancersEnabled ? 'Freelance job alerts & platform news — once a month.' : 'Job alerts & platform news — once a month.'}</p>
             {newsletterSubscribed ? (
               <p style={{ color: '#8CF0C2', fontWeight: 600, fontSize: '13px' }}>
@@ -120,6 +107,7 @@ export default function SiteFooter({
               >
                 <input
                   type="email"
+                  aria-label="Email address for job alerts"
                   placeholder="you@email.com"
                   required
                   value={newsletterEmail}

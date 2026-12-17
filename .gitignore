@@ -12,4 +12,8 @@ coverage/
 # Deployment, test and inspection scripts
 *.cjs
 backend/uploads/
+backend/data/
+*.db
+*.db-wal
+*.db-shm
 deploy_package.tar.gz

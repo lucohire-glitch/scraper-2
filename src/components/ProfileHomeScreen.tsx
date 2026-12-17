@@ -4,6 +4,7 @@
  */
 
 import React, { useState } from 'react';
+import '../styles/authAndModals.css';
 
 interface ProfileHomeScreenProps {
   isOpen: boolean;

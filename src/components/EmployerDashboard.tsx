@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { fetchUserSubscriptions, SubscriptionItem, UserSubscriptionResponse, createPaymentOrder, verifyPaymentSignature, loadRazorpayScript, getRazorpayKeyId, toggleAutoRenewSubscription } from '../api';
+import { LucoBrand } from './LucoLogo';
+import { loadSecondaryFonts } from '../utils/editorFonts';
+import { fetchUserSubscriptions, SubscriptionItem, UserSubscriptionResponse, createPaymentOrder, verifyPaymentSignature, loadRazorpayScript, getRazorpayKeyId, toggleAutoRenewSubscription, getMyAdminMessages, markAdminMessageRead, getRecruiterDashboard, createRecruiterJob, boostRecruiterJob, getPublicPlans, PlanItem } from '../api';
 import './CandidateDashboard.css';
 
 interface EmployerDashboardProps {
@@ -18,19 +20,54 @@ export default function EmployerDashboard({ isOpen, userData, onClose, onOpenAut
   const [isTogglingAutoRenew, setIsTogglingAutoRenew] = useState(false);
   const [confirmCancelAutoRenewModal, setConfirmCancelAutoRenewModal] = useState(false);
   const [autoRenewNotice, setAutoRenewNotice] = useState<string | null>(null);
+  const [adminMessages, setAdminMessages] = useState<any[]>([]);
+  const [recruiterPlans, setRecruiterPlans] = useState<PlanItem[]>([]);
+  const [postedJobs, setPostedJobs] = useState<any[]>([]);
+  const [cvQuota, setCvQuota] = useState<{ cv_limit: number; cv_viewed: number }>({ cv_limit: 5, cv_viewed: 0 });
+  const [newJobTitle, setNewJobTitle] = useState('');
+  const [newJobLocation, setNewJobLocation] = useState('');
+  const [newJobSalary, setNewJobSalary] = useState('');
+  const [newJobSkills, setNewJobSkills] = useState('');
+  const [postingJob, setPostingJob] = useState(false);
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [toastTimer, setToastTimer] = useState<any>(null);
 
-  // Load Recruiter Subscription & Payment History
+  const loadRecruiterLiveData = () => {
+    getRecruiterDashboard()
+      .then((d) => {
+        if (d) {
+          setPostedJobs(Array.isArray(d.jobs) ? d.jobs : []);
+          setCvQuota({
+            cv_limit: Number(d.cv_limit ?? d.recruiter?.cv_limit ?? 5),
+            cv_viewed: Number(d.cv_viewed ?? d.recruiter?.cv_viewed ?? 0),
+          });
+        }
+      })
+      .catch(() => {});
+  };
+
+  // Load Recruiter Subscription, Posted Jobs, CV Quota, Admin Notices & Plans
   useEffect(() => {
     if (isOpen) {
+      loadSecondaryFonts();
       const email = userData?.email || (typeof window !== 'undefined' ? localStorage.getItem('lucohire_user_email') : null);
       fetchUserSubscriptions(email || undefined)
         .then(res => {
           if (res) setUserSubscription(res);
         })
         .catch(err => console.warn('Could not load recruiter subscription:', err));
+      loadRecruiterLiveData();
+      getMyAdminMessages()
+        .then((res) => {
+          if (Array.isArray(res?.messages)) setAdminMessages(res.messages);
+        })
+        .catch(() => {});
+      getPublicPlans('recruiter')
+        .then((res) => {
+          if (Array.isArray(res?.plans)) setRecruiterPlans(res.plans.filter((p) => p.is_active !== false));
+        })
+        .catch(() => {});
     }
   }, [isOpen, userData]);
 
@@ -50,7 +87,12 @@ export default function EmployerDashboard({ isOpen, userData, onClose, onOpenAut
     }
   };
 
-  const handleUpgradeRecruiterPlan = async (planName = 'Recruiter Pro Verified', amount = 499) => {
+  const handleUpgradeRecruiterPlan = async (
+    planName = 'Recruiter Pro',
+    amount = 1499,
+    planId?: number | string,
+    jobId?: number | string
+  ) => {
     try {
       setIsUpgradingPlan(true);
       const isLoaded = await loadRazorpayScript();
@@ -60,10 +102,12 @@ export default function EmployerDashboard({ isOpen, userData, onClose, onOpenAut
       }
 
       const orderData = await createPaymentOrder({
+        planId,
         planName,
         amount,
         role: 'recruiter',
-        userEmail: userData?.email || localStorage.getItem('lucohire_user_email') || ''
+        userEmail: userData?.email || localStorage.getItem('lucohire_user_email') || '',
+        jobId,
       });
 
       const keyId = await getRazorpayKeyId();
@@ -82,10 +126,16 @@ export default function EmployerDashboard({ isOpen, userData, onClose, onOpenAut
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature,
               planName,
+              planId,
+              jobId,
             });
+            if (jobId) {
+              await boostRecruiterJob(Number(jobId), { razorpay_payment_id: response.razorpay_payment_id }).catch(() => {});
+            }
             const updated = await fetchUserSubscriptions(userData?.email);
             setUserSubscription(updated);
-            alert('🎉 Payment verified and Recruiter Plan activated successfully!');
+            loadRecruiterLiveData();
+            alert(jobId ? '⚡ Job boosted to Featured Top Listings!' : '🎉 Payment verified and Recruiter Plan activated successfully!');
           } catch (err: any) {
             alert('Payment verification failed: ' + err.message);
           }
@@ -645,9 +695,12 @@ export default function EmployerDashboard({ isOpen, userData, onClose, onOpenAut
         <div className="app-view active screen">
           <div className="topbar">
             <div>
-              <p className="greeting-eyebrow">Jobs posted by recruiters</p>
-              <p className="greeting">Jobs for you</p>
-              <p className="x-sub" style={{ marginTop: '8px', marginBottom: 0 }}>Pick a job and apply. Then wait for the recruiter to reply.</p>
+              <div style={{ marginBottom: 6 }}>
+                <LucoBrand size="sm" onClick={onClose} />
+              </div>
+              <p className="greeting-eyebrow">Recruiter Portal &amp; Hiring</p>
+              <p className="greeting">Welcome, {userData?.name?.split(' ')[0] || 'Recruiter'}</p>
+              <p className="x-sub" style={{ marginTop: '6px', marginBottom: 0 }}>Post free jobs, boost any job opening, and track your CV view quota.</p>
             </div>
             <div className="topbar-actions" style={{ position: 'relative' }}>
               <button
@@ -828,6 +881,185 @@ export default function EmployerDashboard({ isOpen, userData, onClose, onOpenAut
           </div>
 
           <section>
+            {adminMessages.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 }}>
+                {adminMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    style={{
+                      padding: '13px 15px',
+                      borderRadius: 12,
+                      border: msg.is_objectionable ? '1.5px solid #FCA5A5' : '1.5px solid #C7D2FE',
+                      background: msg.is_objectionable ? '#FEF2F2' : '#EEF2FF',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: 220 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 800, color: msg.is_objectionable ? '#991B1B' : '#312E81' }}>
+                        {msg.is_objectionable ? '⚠️ Admin Verification Warning: ' : '📩 Admin Message: '}
+                        {msg.subject}
+                      </div>
+                      <div style={{ fontSize: 13, color: '#1E293B', marginTop: 3 }}>{msg.message}</div>
+                    </div>
+                    {!msg.is_read && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await markAdminMessageRead(msg.id);
+                          setAdminMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, is_read: true } : m)));
+                        }}
+                        style={{ padding: '6px 12px', borderRadius: 8, border: 'none', background: '#4A3AE0', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Mark Read
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Recruiter CV Quota & Post Free Job + Job Boost Panel */}
+            <div style={{ background: '#FFFFFF', border: '1.5px solid #C7D2FE', borderRadius: 16, padding: 18, marginBottom: 18 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0F172A' }}>
+                    Recruiter Job Posting &amp; Job Boost Console
+                  </h3>
+                  <p style={{ margin: '2px 0 0', fontSize: 12.5, color: '#475569' }}>
+                    Post unlimited free jobs or boost any posted free job to top placement.
+                  </p>
+                </div>
+                <div style={{ background: '#EEF2FF', border: '1px solid #C7D2FE', borderRadius: 10, padding: '8px 12px', textAlign: 'right' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#4338CA', textTransform: 'uppercase' }}>CV Views Quota</div>
+                  <div style={{ fontSize: 15, fontWeight: 900, color: '#1E1B4B' }}>
+                    {cvQuota.cv_viewed} / {cvQuota.cv_limit} Used
+                  </div>
+                </div>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newJobTitle.trim()) return;
+                  setPostingJob(true);
+                  try {
+                    await createRecruiterJob({
+                      title: newJobTitle.trim(),
+                      company: userData?.company || 'Verified Employer',
+                      location: newJobLocation.trim() || userData?.city || 'India',
+                      salary: newJobSalary.trim() || 'Competitive',
+                      skills: newJobSkills,
+                    });
+                    setNewJobTitle('');
+                    setNewJobLocation('');
+                    setNewJobSalary('');
+                    setNewJobSkills('');
+                    loadRecruiterLiveData();
+                    showToast('✓ Free job posted successfully!');
+                  } catch (err: any) {
+                    showToast(err?.message || 'Could not post job (ensure you are signed in as recruiter)');
+                  } finally {
+                    setPostingJob(false);
+                  }
+                }}
+                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, marginBottom: 14 }}
+              >
+                <input
+                  type="text"
+                  placeholder="Job Title (e.g. React Developer) *"
+                  value={newJobTitle}
+                  onChange={(e) => setNewJobTitle(e.target.value)}
+                  required
+                  style={{ padding: '9px 11px', borderRadius: 9, border: '1px solid #CBD5E1', fontSize: 13 }}
+                />
+                <input
+                  type="text"
+                  placeholder="City / Work Mode (e.g. Bengaluru / Remote)"
+                  value={newJobLocation}
+                  onChange={(e) => setNewJobLocation(e.target.value)}
+                  style={{ padding: '9px 11px', borderRadius: 9, border: '1px solid #CBD5E1', fontSize: 13 }}
+                />
+                <input
+                  type="text"
+                  placeholder="Salary / CTC (e.g. ₹8-12 LPA)"
+                  value={newJobSalary}
+                  onChange={(e) => setNewJobSalary(e.target.value)}
+                  style={{ padding: '9px 11px', borderRadius: 9, border: '1px solid #CBD5E1', fontSize: 13 }}
+                />
+                <input
+                  type="text"
+                  placeholder="Skills (React, Node.js)"
+                  value={newJobSkills}
+                  onChange={(e) => setNewJobSkills(e.target.value)}
+                  style={{ padding: '9px 11px', borderRadius: 9, border: '1px solid #CBD5E1', fontSize: 13 }}
+                />
+                <button
+                  type="submit"
+                  disabled={postingJob}
+                  style={{ padding: '9px 14px', borderRadius: 9, border: 'none', background: '#4A3AE0', color: '#FFFFFF', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}
+                >
+                  {postingJob ? 'Posting...' : '+ Post Free Job'}
+                </button>
+              </form>
+
+              {postedJobs.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {postedJobs.map((rj) => (
+                    <div
+                      key={rj.id}
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        border: rj.is_boosted ? '1.5px solid #4A3AE0' : '1px solid #E2E8F0',
+                        background: rj.is_boosted ? '#EEF2FF' : '#F8FAFC',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 13.5, color: '#0F172A' }}>
+                          {rj.title}
+                          {rj.is_boosted && (
+                            <span style={{ marginLeft: 8, fontSize: 10.5, padding: '2px 8px', borderRadius: 99, background: '#4A3AE0', color: '#fff' }}>
+                              ⚡ BOOSTED
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 12, color: '#64748B' }}>
+                          {rj.company} · {rj.location} · {rj.salary}
+                        </div>
+                      </div>
+                      {!rj.is_boosted && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const boostPlan = recruiterPlans.find((p) => p.is_boost_plan) || {
+                              id: undefined,
+                              name: 'Job Boost Plan',
+                              price_amount: '₹499',
+                            };
+                            const amtMatch = String(boostPlan.price_amount || '499').match(/\d[\d,]*/);
+                            const amt = amtMatch ? Number(amtMatch[0].replace(/,/g, '')) : 499;
+                            handleUpgradeRecruiterPlan(boostPlan.name, amt, boostPlan.id, rj.id);
+                          }}
+                          style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: '#4A3AE0', color: '#FFFFFF', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+                        >
+                          ⚡ Boost This Free Job
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Boost Card */}
             {isBoosted ? (
               <div className="x-boost on">
@@ -1082,6 +1314,56 @@ export default function EmployerDashboard({ isOpen, userData, onClose, onOpenAut
                 </button>
               </div>
             </div>
+
+            {/* Live Admin-Controlled Recruiter Plans (including Custom Plan & Job Boost Plan) */}
+            {recruiterPlans.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12, marginTop: 14 }}>
+                {recruiterPlans.map((rp) => {
+                  const amtMatch = String(rp.price_amount || '0').match(/\d[\d,]*/);
+                  const numAmt = amtMatch ? Number(amtMatch[0].replace(/,/g, '')) : 0;
+                  return (
+                    <div
+                      key={rp.id}
+                      style={{
+                        background: rp.is_popular ? '#F8F9FF' : '#FFFFFF',
+                        border: rp.is_popular ? '2px solid #4A3AE0' : '1px solid #E2E8F0',
+                        borderRadius: 12,
+                        padding: 14,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                          <span style={{ fontWeight: 800, fontSize: 14, color: '#0F172A' }}>{rp.name}</span>
+                          {rp.badge && (
+                            <span style={{ fontSize: 9.5, fontWeight: 800, padding: '2px 6px', borderRadius: 99, background: '#EEF2FF', color: '#4A3AE0' }}>
+                              {rp.badge}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 18, fontWeight: 900, color: '#4A3AE0', margin: '4px 0' }}>
+                          {rp.price_amount} <span style={{ fontSize: 11, fontWeight: 600, color: '#64748B' }}>{rp.price_unit}</span>
+                        </div>
+                        <div style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                          {rp.is_boost_plan ? '⚡ Boost any posted free job' : `📄 CV View Quota: ${rp.cv_limit ?? 0} CVs`}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isUpgradingPlan}
+                        onClick={() => handleUpgradeRecruiterPlan(rp.name, numAmt > 0 ? numAmt : 499, rp.id)}
+                        style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: 'none', background: '#4A3AE0', color: '#FFFFFF', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+                      >
+                        {numAmt <= 0 ? 'Current Free Tier' : (rp.cta_text || `Select — ${rp.price_amount}`)}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Recruiter Payment History */}
             {userSubscription?.payments && userSubscription.payments.length > 0 && (

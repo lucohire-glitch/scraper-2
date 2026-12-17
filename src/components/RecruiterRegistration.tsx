@@ -4,9 +4,10 @@
  */
 
 import React, { useState, useRef } from 'react';
-import LucoLogo from './LucoLogo';
+import LucoLogo, { LucoBrand } from './LucoLogo';
 import './RecruiterRegistration.css';
-import { recruiterSignup, sendOtp, verifyOtp } from '../api';
+import '../styles/authAndModals.css';
+import { recruiterSignup, sendOtp, verifyOtp, getPublicOtpSettings } from '../api';
 
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 const MOBILE_REGEX = /^[6-9]\d{9}$/;
@@ -53,6 +54,21 @@ export default function RecruiterRegistration({
   const [verifyingMobileOtp, setVerifyingMobileOtp] = useState(false);
   const [emailOtpHint, setEmailOtpHint] = useState('');
   const [mobileOtpHint, setMobileOtpHint] = useState('');
+  const [recruiterOtpMode, setRecruiterOtpMode] = useState<'email' | 'mobile' | 'both' | 'none'>('email');
+  const requireEmailOtp = recruiterOtpMode === 'email' || recruiterOtpMode === 'both';
+  const requireMobileOtp = recruiterOtpMode === 'mobile' || recruiterOtpMode === 'both';
+
+  React.useEffect(() => {
+    if (isOpen) {
+      getPublicOtpSettings()
+        .then((res) => {
+          if (res && res.recruiter_otp_mode) {
+            setRecruiterOtpMode(res.recruiter_otp_mode);
+          }
+        })
+        .catch(() => { });
+    }
+  }, [isOpen]);
 
   // Step 2
   const [company, setCompany] = useState('');
@@ -195,11 +211,14 @@ export default function RecruiterRegistration({
   };
 
   // Score calculation
+  const isWorkEmailValid = EMAIL_REGEX.test(workEmail.trim());
+  const isMobileValid = MOBILE_REGEX.test(mobile.trim());
+
   let score = 0;
   if (name.trim()) score += 8;
   if (role.trim()) score += 5;
-  if (emailVerified) score += 15;
-  if (mobileVerified) score += 15;
+  if (isWorkEmailValid && (!requireEmailOtp || emailVerified)) score += 15;
+  if (isMobileValid && (!requireMobileOtp || mobileVerified)) score += 15;
   if (company.trim()) score += 10;
   if (hiringType) score += 5;
   if (industry) score += 3;
@@ -294,17 +313,29 @@ export default function RecruiterRegistration({
         triggerToast('Please enter your full name (at least 2 characters)');
         return;
       }
-      if (!EMAIL_REGEX.test(workEmail.trim()) || !emailVerified) {
-        triggerToast('Please verify a valid work email with OTP first');
+      if (!EMAIL_REGEX.test(workEmail.trim())) {
+        triggerToast('Please enter a valid work email (e.g. hr@company.com)');
         return;
       }
-      if (!MOBILE_REGEX.test(mobile.trim()) || !mobileVerified) {
-        triggerToast('Please verify a valid 10-digit mobile number with OTP first');
+      if (!MOBILE_REGEX.test(mobile.trim())) {
+        triggerToast('Please enter a valid 10-digit mobile number');
         return;
       }
       if (password.length < 8) {
         triggerToast('Create a password (min 8 characters)');
         return;
+      }
+      if (requireEmailOtp && !emailVerified) {
+        triggerToast('Please verify your work email with OTP first');
+        return;
+      }
+      if (requireMobileOtp && !mobileVerified) {
+        triggerToast('Please verify your mobile number with OTP first');
+        return;
+      }
+      if (recruiterOtpMode === 'none') {
+        setEmailVerified(true);
+        setMobileVerified(true);
       }
     } else if (recCurrent === 2) {
       if (!company.trim()) {
@@ -360,8 +391,13 @@ export default function RecruiterRegistration({
       setRecCurrent(1);
       return;
     }
-    if (!emailVerified || !mobileVerified) {
-      triggerToast('Please verify both email and mobile with OTP in step 1');
+    if (requireEmailOtp && !emailVerified) {
+      triggerToast('Please verify your work email with OTP in step 1');
+      setRecCurrent(1);
+      return;
+    }
+    if (requireMobileOtp && !mobileVerified) {
+      triggerToast('Please verify your mobile number with OTP in step 1');
       setRecCurrent(1);
       return;
     }
@@ -410,12 +446,7 @@ export default function RecruiterRegistration({
 
         <header className="wizard-header">
           <div className="brand-row">
-            <div className="brand-logo" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #E5E7EB', flexShrink: 0 }}>
-                <LucoLogo size={20} />
-              </div>
-              <p className="brand-title">LucoHire</p>
-            </div>
+            <LucoBrand size="md" />
             <div className="score-pill">
               <div className="score-ring" id="recScoreRing" style={{ '--pct': score } as any}>
                 <span id="recScoreNum">{score}</span>
@@ -493,9 +524,22 @@ export default function RecruiterRegistration({
                 <div className="field">
                   <div className="field-label">
                     <label>Work email</label>
-                    <span className="pts" id="rpts-workEmailVerified">{emailVerified ? 'added ✓' : '+15%'}</span>
+                    <span className="pts" id="rpts-workEmailVerified">
+                      {isWorkEmailValid && (!requireEmailOtp || emailVerified) ? 'added ✓' : '+15%'}
+                    </span>
                   </div>
-                  {!emailVerified ? (
+                  {!requireEmailOtp ? (
+                    <input
+                      type="email"
+                      id="recWorkEmailInput"
+                      placeholder="e.g. priya@company.com"
+                      value={workEmail}
+                      onChange={(e) => {
+                        setWorkEmail(e.target.value);
+                        setEmailVerified(true);
+                      }}
+                    />
+                  ) : !emailVerified ? (
                     <>
                       <div className="verify-row" id="recWorkEmailVerifyRow">
                         <input
@@ -562,9 +606,23 @@ export default function RecruiterRegistration({
                 <div className="field" style={{ marginBottom: 0 }}>
                   <div className="field-label">
                     <label>Mobile number</label>
-                    <span className="pts" id="rpts-mobileVerified">{mobileVerified ? 'added ✓' : '+15%'}</span>
+                    <span className="pts" id="rpts-mobileVerified">
+                      {isMobileValid && (!requireMobileOtp || mobileVerified) ? 'added ✓' : '+15%'}
+                    </span>
                   </div>
-                  {!mobileVerified ? (
+                  {!requireMobileOtp ? (
+                    <input
+                      type="tel"
+                      id="recMobileInput"
+                      maxLength={10}
+                      placeholder="10-digit mobile number"
+                      value={mobile}
+                      onChange={(e) => {
+                        setMobile(e.target.value);
+                        setMobileVerified(true);
+                      }}
+                    />
+                  ) : !mobileVerified ? (
                     <>
                       <div className="verify-row" id="recMobileVerifyRow">
                         <input

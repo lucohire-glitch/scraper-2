@@ -3,6 +3,7 @@ import { ComplianceService } from './complianceService.js';
 import { DiscoveryService } from './discoveryService.js';
 import { ATSAdapters } from './adapters.js';
 import { ScraperAlertService } from './alertService.js';
+import { isAutoGuessedDeadLegalDomain, stripLegalSuffixes } from './nseDirectory.js';
 
 export const ScraperEngine = {
   /**
@@ -48,30 +49,72 @@ export const ScraperEngine = {
     let extractionMethod = memory.s || 'Auto-detect';
 
     try {
-      // Stage 2: Discovery if career_url or website missing or does not point directly to an ATS
+      // Stage 2: Resolve real official domain & career page (heals legal-suffix guessed dead domains)
       let jobSitemap = '';
+      const hasDeadGuessedDomain = website && isAutoGuessedDeadLegalDomain(website, company.name);
+      if (hasDeadGuessedDomain) {
+        website = '';
+        if (careerUrl && isAutoGuessedDeadLegalDomain(careerUrl, company.name)) {
+          careerUrl = '';
+        }
+        if (contactEmail && isAutoGuessedDeadLegalDomain(contactEmail.split('@')[1] || '', company.name)) {
+          contactEmail = '';
+        }
+      }
+
+      const resolvedReal = await DiscoveryService.resolveRealWebsite(
+        company.name,
+        website,
+        company.symbol || ''
+      );
+
+      if (resolvedReal.verified && resolvedReal.website) {
+        if (!website || hasDeadGuessedDomain || resolvedReal.source === 'NSE_DIRECTORY') {
+          website = resolvedReal.website;
+        }
+        if (resolvedReal.careerUrl && (!careerUrl || resolvedReal.source === 'NSE_DIRECTORY' || hasDeadGuessedDomain)) {
+          careerUrl = resolvedReal.careerUrl;
+        }
+        if (resolvedReal.ats && (atsProvider === 'Detecting...' || atsProvider === 'Custom website' || resolvedReal.source === 'NSE_DIRECTORY')) {
+          atsProvider = resolvedReal.ats;
+        }
+        await ScraperModel.updateCompany(company.id, {
+          website,
+          career_url: careerUrl || '',
+          ats_provider: atsProvider,
+          contact_email: contactEmail || '',
+        });
+      }
+
       const normInput = DiscoveryService.normalizeCompanyInput({
         name: company.name,
-        website: company.website,
-        email: company.contact_email,
-        careerUrl: company.career_url,
+        website,
+        email: contactEmail,
+        careerUrl,
+        symbol: company.symbol || '',
       });
+      const strippedInfo = stripLegalSuffixes(company.name);
+      const trustedAliases = [
+        ...(resolvedReal.brandAliases || []),
+        ...(normInput.nseMatch?.aliases || []),
+      ].filter(Boolean);
 
       let isKnownAtsUrl = false;
       try {
         const u = new URL(careerUrl.startsWith('http') ? careerUrl : `https://${careerUrl}`);
-        isKnownAtsUrl = /myworkdayjobs\.com|greenhouse\.io|lever\.co|ashbyhq\.com|smartrecruiters\.com|workable\.com|eightfold\.ai|phenompeople/i.test(u.hostname) ||
-          /^(careers|jobs|join)\./i.test(u.hostname) ||
-          /\/careers|\/jobs|\/listing/i.test(u.pathname);
-      } catch {}
+        isKnownAtsUrl = /myworkdayjobs\.com|greenhouse\.io|lever\.co|ashbyhq\.com|smartrecruiters\.com|workable\.com|eightfold\.ai|phenompeople|darwinbox\.in|zohorecruit\./i.test(u.hostname) ||
+          /^(careers|career|jobs|jobdetails|join|talent)\./i.test(u.hostname) ||
+          /\/careers|\/jobs|\/listing|\/search/i.test(u.pathname);
+      } catch { }
 
-      if (!careerUrl || !website || (!isKnownAtsUrl && (atsProvider === 'Detecting...' || atsProvider === 'Custom website'))) {
-        const queryTarget = normInput.website || `${normInput.domain}` || company.name;
-        const discovery = await DiscoveryService.findCareerPage(queryTarget, company.name);
+      // Only run HTML career discovery when we have a real website or resolved domain
+      const discoveryWebsiteTarget = resolvedReal.verified ? (website || normInput.website) : '';
+      if ((!careerUrl || (!isKnownAtsUrl && (atsProvider === 'Detecting...' || atsProvider === 'Custom website'))) && discoveryWebsiteTarget) {
+        const discovery = await DiscoveryService.findCareerPage(discoveryWebsiteTarget, company.name);
         if (discovery && discovery.careerUrl) {
           careerUrl = discovery.careerUrl;
           if (!website) website = DiscoveryService.normalizeWebsite(careerUrl);
-          atsProvider = discovery.ats;
+          atsProvider = discovery.ats || atsProvider;
           jobSitemap = discovery.jobSitemap;
 
           // Extract public contact email from discovered HTML if not already known
@@ -80,21 +123,39 @@ export const ScraperEngine = {
           }
 
           await ScraperModel.updateCompany(company.id, {
-            website: website || normInput.website,
+            website: website || discoveryWebsiteTarget,
             career_url: careerUrl,
             ats_provider: atsProvider,
-            contact_email: contactEmail || company.contact_email || normInput.contactEmail,
+            contact_email: contactEmail || '',
             verification_status: 'Verified',
           });
         }
       }
 
-      // Stage 3: Robots.txt verification
+      // If no verified career URL OR website resolved yet, try extracting public email from verified website
+      if (!contactEmail && website && !isAutoGuessedDeadLegalDomain(website, company.name)) {
+        try {
+          const homeRes = await ComplianceService.safeFetch(website, { timeout: 6000 });
+          if (homeRes.ok) {
+            const homeHtml = await homeRes.text();
+            const foundMail = DiscoveryService.extractContactEmail(homeHtml);
+            if (foundMail) {
+              contactEmail = foundMail;
+              await ScraperModel.updateCompany(company.id, { contact_email: contactEmail });
+            }
+          }
+        } catch { }
+      }
+
+      // Stage 3: Robots.txt verification (only when we have a resolved target URL)
       const checkTarget = (careerUrl && careerUrl.startsWith('http'))
         ? careerUrl
-        : (website && website.startsWith('http') ? website : `https://${website || careerUrl || 'company.com'}`);
-      const pathAllowed = await ComplianceService.isPathAllowed(checkTarget);
+        : (website && website.startsWith('http') ? website : '');
+      const pathAllowed = checkTarget ? await ComplianceService.isPathAllowed(checkTarget) : true;
       if (!pathAllowed) {
+        await ScraperModel.updateCompany(company.id, {
+          last_scanned_at: new Date().toISOString(),
+        });
         const scanRun = await ScraperModel.createScanRun({
           company_id: company.id,
           company_name: company.name,
@@ -117,51 +178,70 @@ export const ScraperEngine = {
 
       const atsLower = (atsProvider || '').toLowerCase();
       const detectedInfo = DiscoveryService.detectAts('', careerUrl);
-      const atsToken = detectedInfo.token || company.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const atsToken = resolvedReal.atsToken || detectedInfo.token || strippedInfo.primarySlug || company.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const probeTokens = [...new Set([
+        resolvedReal.atsToken,
+        detectedInfo.token,
+        normInput.nseMatch?.atsToken,
+        company.symbol ? company.symbol.toLowerCase().replace(/[^a-z0-9]/g, '') : '',
+        strippedInfo.primarySlug,
+        ...strippedInfo.brandTokens.filter((t) => t && t.length >= 5),
+      ].filter((t) => t && t.length > 2))];
 
       // Guard against name-guessed ATS boards that belong to a different company
-      // (e.g. "meta" on Recruitee returning Addis Ababa University, or single dummy test jobs).
-      const isGenuineCompanyJobs = (companyName, jobs) => {
+      const websiteHost = (() => {
+        try {
+          return website ? new URL(website).hostname.replace(/^www\./, '').toLowerCase() : '';
+        } catch {
+          return '';
+        }
+      })();
+      const isGenuineCompanyJobs = (companyName, jobs, isTrustedPortal = false) => {
         if (!jobs || jobs.length === 0) return false;
+        if (jobs.length === 1 && /test\s*uat|sample\s*job|dummy\s*job/i.test(jobs[0].title || '')) return false;
+        if (isTrustedPortal) return true;
+
         const normName = (companyName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
         if (!normName) return false;
 
-        // Reject single dummy / test postings
-        if (jobs.length === 1 && /test\s*uat|sample\s*job|dummy\s*job/i.test(jobs[0].title || '')) return false;
+        const strongAliases = [
+          strippedInfo.primarySlug,
+          ...trustedAliases.map((a) => a.toLowerCase().replace(/[^a-z0-9]/g, '')),
+        ].filter((w) => w && w.length >= 4);
 
-        // Extract key company identifiers (ignoring corporate suffixes like international, group, inc, etc.)
-        const coreWords = (companyName || '').toLowerCase()
-          .replace(/\b(the|company|inc|international|group|ltd|llc|plc|corporation|corp)\b/gi, '')
-          .replace(/[^a-z0-9\s]/g, '')
-          .split(/\s+/)
-          .filter(w => w.length >= 3);
-        const primaryKeyword = coreWords[0] || normName;
+        const multiWords = (strippedInfo.brandTokens || []).filter((w) => w && w.length >= 3);
 
         const sample = jobs.slice(0, 10);
         let matches = 0;
         for (const j of sample) {
-          const combined = (
-            (j.company_name || '') + ' ' +
-            (j.company?.name || '') + ' ' +
-            (j.title || '') + ' ' +
-            (j.original_job_url || '') + ' ' +
-            (j.apply_url || '') + ' ' +
-            (j.description || '')
-          ).toLowerCase().replace(/[^a-z0-9]/g, '');
+          const rawText = [
+            j.company_name || '',
+            j.company?.name || '',
+            j.title || '',
+            j.original_job_url || '',
+            j.apply_url || '',
+            j.description || '',
+          ].join(' ').toLowerCase();
+          const compact = rawText.replace(/[^a-z0-9]/g, '');
 
-          if (combined.includes(normName) || combined.includes(primaryKeyword)) matches++;
+          const hostHit = websiteHost && websiteHost.length >= 5 && rawText.includes(websiteHost);
+          const strongHit = compact.includes(normName) || strongAliases.some((w) => compact.includes(w));
+          const twoWordHit = multiWords.length >= 2 && multiWords.filter((w) => new RegExp(`\\b${w}\\b`, 'i').test(rawText)).length >= 2;
+          const singleBrandHit = multiWords.length === 1 && multiWords[0].length >= 5 && new RegExp(`\\b${multiWords[0]}\\b`, 'i').test(rawText);
+
+          if (hostHit || strongHit || twoWordHit || singleBrandHit) {
+            matches++;
+          }
         }
         return matches >= Math.min(1, sample.length);
       };
 
       // Tier 0: Universal Common Career Adapter (Dynamic Protocol Orchestration)
-      // Auto-detects Algolia, Phenom, Workday, Greenhouse, Lever, Eightfold, SAP, Ashby, SmartRecruiters, etc.
-      // from live page HTML and headers WITHOUT needing hardcoded company names.
-      const initialPortalUrl = careerUrl || website || (normInput.domain ? `https://careers.${normInput.domain}` : null);
+      const initialPortalUrl = careerUrl || website || (resolvedReal.verified && normInput.domain ? `https://careers.${normInput.domain}` : null);
       if (initialPortalUrl) {
         try {
           const uniRes = await ATSAdapters.extractUniversalCareerPortal(initialPortalUrl, company.name, options);
-          if (uniRes && uniRes.jobs && uniRes.jobs.length > 0 && isGenuineCompanyJobs(company.name, uniRes.jobs)) {
+          if (uniRes && uniRes.jobs && uniRes.jobs.length > 0 && isGenuineCompanyJobs(company.name, uniRes.jobs, Boolean(resolvedReal.careerUrl || isKnownAtsUrl))) {
             extractedResult = uniRes;
             extractionSuccess = true;
             atsProvider = uniRes.atsProvider || atsProvider;
@@ -174,6 +254,10 @@ export const ScraperEngine = {
               access_status: 'ALLOWED',
               verification_status: 'Verified'
             });
+          } else if (uniRes && uniRes.reportedCount === 0) {
+            extractedResult = uniRes;
+            atsProvider = uniRes.atsProvider || 'Custom website';
+            extractionSuccess = true;
           }
         } catch (err) {
           console.warn(`[Universal Common Adapter] Cascading for ${company.name}:`, err.message);
@@ -230,14 +314,20 @@ export const ScraperEngine = {
         } catch { }
       }
 
-      // Tier 0: Direct Accenture Live Career Search API (10,000+ jobs)
-      if (company.name.toLowerCase().includes('accenture') || (careerUrl && careerUrl.includes('accenture.com')) || (website && website.includes('accenture.com'))) {
+      // Tier 0: Direct Accenture Live Career Search API fallback (only when Workday wasn't already extracted)
+      if (
+        !extractionSuccess &&
+        !(careerUrl && careerUrl.includes('myworkdayjobs.com')) &&
+        !targetWorkday &&
+        (company.name.toLowerCase().includes('accenture') || (careerUrl && careerUrl.includes('accenture.com')) || (website && website.includes('accenture.com')))
+      ) {
         try {
-          extractedResult = await ATSAdapters.extractAccentureElastic(careerUrl || website, company.name, 4, options);
+          extractedResult = await ATSAdapters.extractAccentureElastic(careerUrl || website, company.name, 20, options);
           if (extractedResult.jobs && extractedResult.jobs.length > 0) {
             atsProvider = 'Accenture Careers';
+            careerUrl = 'https://www.accenture.com/in-en/careers/jobsearch';
             extractionSuccess = true;
-            await ScraperModel.updateCompany(company.id, { ats_provider: 'Accenture Careers', access_status: 'ALLOWED' });
+            await ScraperModel.updateCompany(company.id, { ats_provider: 'Accenture Careers', career_url: careerUrl, access_status: 'ALLOWED' });
           }
         } catch (err) {
           console.warn('Accenture Elastic API failed, cascading to Workday/Sitemaps:', err.message);
@@ -503,52 +593,16 @@ export const ScraperEngine = {
         }
       }
 
-      // Tier 0.97: Next.js / React SPA Embedded State Career Pages (Stripe, Airbnb, Notion, Figma, Vercel, Linear)
+      // Tier 0.97: Next.js / React SPA Embedded State Career Pages (extract direct portal only, no blind ATS slug guessing)
       if (!extractionSuccess && (detectedInfo.ats === 'NextJS SPA' || atsLower.includes('nextjs') || atsLower.includes('spa'))) {
         try {
           const spaTarget = detectedInfo.careerUrl || careerUrl || website;
-
-          // Prefer an official ATS API (exact counts) over scraping embedded SPA state.
-          const slugs = new Set();
-          const nameSlug = (company.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-          if (nameSlug) slugs.add(nameSlug);
-          try {
-            const host = new URL(spaTarget.startsWith('http') ? spaTarget : `https://${spaTarget}`).hostname.replace(/^www\./, '');
-            const label = host.split('.')[0];
-            if (label && !['careers', 'jobs', 'app'].includes(label)) slugs.add(label);
-          } catch { }
-          const probes = [
-            ['Greenhouse', (s) => ATSAdapters.extractGreenhouse(s, company.name)],
-            ['Lever', (s) => ATSAdapters.extractLever(s, company.name)],
-            ['Ashby', (s) => ATSAdapters.extractAshby(s, company.name)],
-          ];
-          let probed = null;
-          for (const slug of slugs) {
-            for (const [label, fn] of probes) {
-              try {
-                const r = await fn(slug);
-                if (r?.jobs?.length > 0 && isGenuineCompanyJobs(company.name, r.jobs)) {
-                  probed = { r, label, slug };
-                  break;
-                }
-              } catch { }
-            }
-            if (probed) break;
-          }
-          if (probed) {
-            extractedResult = probed.r;
-            atsProvider = probed.label;
+          extractedResult = await ATSAdapters.extractNextJSSPA(spaTarget, company.name, options);
+          if (extractedResult.jobs && extractedResult.jobs.length > 0) {
+            atsProvider = `${company.name} Careers`;
             careerUrl = spaTarget;
             extractionSuccess = true;
-            await ScraperModel.updateCompany(company.id, { ats_provider: probed.label, career_url: spaTarget, access_status: 'ALLOWED', verification_status: 'Verified' });
-          } else {
-            extractedResult = await ATSAdapters.extractNextJSSPA(spaTarget, company.name, options);
-            if (extractedResult.jobs && extractedResult.jobs.length > 0) {
-              atsProvider = `${company.name} Careers`;
-              careerUrl = spaTarget;
-              extractionSuccess = true;
-              await ScraperModel.updateCompany(company.id, { ats_provider: `${company.name} Careers`, career_url: spaTarget, access_status: 'ALLOWED', verification_status: 'Verified' });
-            }
+            await ScraperModel.updateCompany(company.id, { ats_provider: `${company.name} Careers`, career_url: spaTarget, access_status: 'ALLOWED', verification_status: 'Verified' });
           }
         } catch (err) {
           console.warn(`NextJS SPA error for ${company.name}, cascading:`, err.message);
@@ -558,7 +612,7 @@ export const ScraperEngine = {
       // 1. Try Workday
       if (!extractionSuccess && targetWorkday && targetWorkday.includes('myworkdayjobs.com')) {
         try {
-          const res = await ATSAdapters.extractWorkday(targetWorkday, company.name, 5, options);
+          const res = await ATSAdapters.extractWorkday(targetWorkday, company.name, 100, options);
           if (res.jobs && res.jobs.length > 0) {
             extractedResult = res;
             extractionSuccess = true;
@@ -670,80 +724,32 @@ export const ScraperEngine = {
         }
       }
 
-      // 7. Multi-probe & Sitemaps & Generic Fallback
-      if (!extractionSuccess) {
-        // Probe Workday subdomains
-        const wdHosts = [
-          `https://${atsToken}.wd103.myworkdayjobs.com/${company.name.replace(/[^a-zA-Z0-9]/g, '')}`,
-          `https://${atsToken}.wd103.myworkdayjobs.com/AccentureCareers`,
-          `https://${atsToken}.myworkdayjobs.com/${company.name.replace(/[^a-zA-Z0-9]/g, '')}`,
-          `https://${atsToken}.wd3.myworkdayjobs.com/${company.name.replace(/[^a-zA-Z0-9]/g, '')}`,
-          `https://${atsToken}.wd1.myworkdayjobs.com/${company.name.replace(/[^a-zA-Z0-9]/g, '')}`
-        ];
-        for (const probeUrl of wdHosts) {
-          try {
-            const wdRes = await ATSAdapters.extractWorkday(probeUrl, company.name);
-            if (wdRes.jobs && wdRes.jobs.length > 0) {
-              extractedResult = wdRes;
-              atsProvider = 'Workday';
-              extractionSuccess = true;
-              await ScraperModel.updateCompany(company.id, { ats_provider: 'Workday', career_url: probeUrl });
-              break;
-            }
-          } catch { }
-        }
-
-        // Probe Greenhouse (Skip for 2-letter tokens like 'hp' to avoid false positives)
-        if (!extractionSuccess && atsToken && atsToken.length > 2) {
-          try {
-            const ghRes = await ATSAdapters.extractGreenhouse(atsToken, company.name);
-            if (ghRes.jobs && ghRes.jobs.length > 0 && isGenuineCompanyJobs(company.name, ghRes.jobs)) {
-              extractedResult = ghRes;
-              atsProvider = 'Greenhouse';
-              extractionSuccess = true;
-              await ScraperModel.updateCompany(company.id, { ats_provider: 'Greenhouse', access_status: 'ALLOWED', verification_status: 'Verified' });
-            }
-          } catch { }
-        }
-
-        // Probe Lever (Skip for 2-letter tokens)
-        if (!extractionSuccess && atsToken && atsToken.length > 2) {
-          try {
-            const leverRes = await ATSAdapters.extractLever(atsToken, company.name);
-            if (leverRes.jobs && leverRes.jobs.length > 0 && isGenuineCompanyJobs(company.name, leverRes.jobs)) {
-              extractedResult = leverRes;
-              atsProvider = 'Lever';
-              extractionSuccess = true;
-              await ScraperModel.updateCompany(company.id, { ats_provider: 'Lever', access_status: 'ALLOWED', verification_status: 'Verified' });
-            }
-          } catch { }
-        }
-
-        // Probe Ashby, SmartRecruiters, Workable, Recruitee in parallel for fast universal discovery
-        if (!extractionSuccess && atsToken && atsToken.length > 2) {
-          const probeChecks = await Promise.allSettled([
-            ATSAdapters.extractAshby(atsToken, company.name).then(r => ({ ats: 'Ashby', res: r })),
-            ATSAdapters.extractSmartRecruiters(atsToken, company.name).then(r => ({ ats: 'SmartRecruiters', res: r })),
-            ATSAdapters.extractWorkable(atsToken, company.name).then(r => ({ ats: 'Workable', res: r })),
-            ATSAdapters.extractRecruitee(atsToken, company.name).then(r => ({ ats: 'Recruitee', res: r })),
-          ]);
-          for (const p of probeChecks) {
-            if (p.status === 'fulfilled' && p.value?.res?.jobs?.length > 0 && isGenuineCompanyJobs(company.name, p.value.res.jobs)) {
-              extractedResult = p.value.res;
-              atsProvider = p.value.ats;
-              extractionSuccess = true;
-              await ScraperModel.updateCompany(company.id, { ats_provider: atsProvider, access_status: 'ALLOWED', verification_status: 'Verified' });
-              break;
-            }
+      // 6.6. Try PeopleStrong (Apollo Hospitals & Indian enterprise ATS)
+      if (!extractionSuccess && (atsLower.includes('peoplestrong') || (careerUrl && careerUrl.includes('peoplestrong.com')))) {
+        try {
+          const res = await ATSAdapters.extractPeopleStrong(careerUrl || website, company.name, options);
+          if (res.jobs && res.jobs.length > 0) {
+            extractedResult = res;
+            atsProvider = 'PeopleStrong';
+            extractionSuccess = true;
+            await ScraperModel.updateCompany(company.id, { ats_provider: 'PeopleStrong', career_url: careerUrl, access_status: 'ALLOWED', verification_status: 'Verified' });
           }
+        } catch (err) {
+          console.warn(`PeopleStrong error for ${company.name}, cascading:`, err.message);
         }
+      }
 
-        // Probe Enterprise Subdomains (Phenom People, SAP SuccessFactors, Eightfold AI) if domain is available
-        if (!extractionSuccess && normInput.domain) {
+      // 7. Verified Own-Domain Subdomains, Sitemaps & Generic Fallback (NO blind external ATS board guessing)
+      if (!extractionSuccess) {
+        // Probe Enterprise Subdomains (Phenom People, SAP SuccessFactors) ONLY on company's own verified domain
+        const safeSubdomainTarget = (resolvedReal.verified && normInput.domain && !isAutoGuessedDeadLegalDomain(normInput.domain, company.name))
+          ? normInput.domain
+          : '';
+        if (!extractionSuccess && safeSubdomainTarget) {
           const enterpriseProbes = await Promise.allSettled([
-            ATSAdapters.extractPhenomPeople(`https://careers.${normInput.domain}`, company.name, options).then(r => ({ ats: 'Phenom People', url: `https://careers.${normInput.domain}`, res: r })),
-            ATSAdapters.extractSuccessFactorsRMK(`https://careers.${normInput.domain}`, company.name, options).then(r => ({ ats: 'SAP SuccessFactors', url: `https://careers.${normInput.domain}`, res: r })),
-            ATSAdapters.extractEightfold(`https://${atsToken}.eightfold.ai/careers`, company.name, options).then(r => ({ ats: 'Eightfold AI', url: `https://${atsToken}.eightfold.ai/careers`, res: r })),
+            ATSAdapters.extractPhenomPeople(`https://careers.${safeSubdomainTarget}`, company.name, options).then(r => ({ ats: 'Phenom People', url: `https://careers.${safeSubdomainTarget}`, res: r })),
+            ATSAdapters.extractSuccessFactorsRMK(`https://careers.${safeSubdomainTarget}`, company.name, options).then(r => ({ ats: 'SAP SuccessFactors', url: `https://careers.${safeSubdomainTarget}`, res: r })),
+            ATSAdapters.extractSuccessFactorsRMK(`https://jobs.${safeSubdomainTarget}`, company.name, options).then(r => ({ ats: 'SAP SuccessFactors', url: `https://jobs.${safeSubdomainTarget}`, res: r })),
           ]);
           for (const ep of enterpriseProbes) {
             if (ep.status === 'fulfilled' && ep.value?.res?.jobs?.length > 0) {
@@ -771,9 +777,10 @@ export const ScraperEngine = {
         }
 
         // Fallback 1: Generic Website extraction (JSON-LD -> SPA State -> REST JSON -> Cards -> HTML)
-        if (!extractionSuccess) {
+        const genericTarget = careerUrl || (resolvedReal.verified ? website : '');
+        if (!extractionSuccess && genericTarget) {
           try {
-            extractedResult = await ATSAdapters.extractGeneric(careerUrl || website, company.name);
+            extractedResult = await ATSAdapters.extractGeneric(genericTarget, company.name);
             if (extractedResult.jobs && extractedResult.jobs.length > 0) {
               atsProvider = extractedResult.jobs[0].ats_provider || 'Official Career Page';
               extractionSuccess = true;
@@ -783,24 +790,31 @@ export const ScraperEngine = {
               await ScraperModel.updateCompany(company.id, { access_status: 'ALLOWED', verification_status: 'Verified' });
             }
           } catch (genErr) {
-            console.warn(`Generic extractor warning for ${company.name}, cascading to Verified Feed:`, genErr.message);
+            console.warn(`Generic extractor warning for ${company.name}:`, genErr.message);
           }
         }
 
-        // Fallback 2 (removed on purpose): the third-party "open verified feed" (GitHub internship lists)
-        // returned small, unofficial subsets of a company's jobs (wrong counts). If no official source
-        // works, the scan is reported as incomplete and existing verified data is preserved (zero-job safety).
-
         // Ensure company is marked ALLOWED & Verified
-        await ScraperModel.updateCompany(company.id, { access_status: 'ALLOWED', verification_status: 'Verified' });
+        await ScraperModel.updateCompany(company.id, { access_status: 'ALLOWED', verification_status: resolvedReal.verified ? 'Verified' : 'Needs review' });
       }
 
-      // Fallback clean email if none found or if it was an error tracking address (e.g. @vs-errors.eightfold.ai)
-      if ((!contactEmail || contactEmail.includes('eightfold.ai') || contactEmail.includes('vs-errors') || contactEmail.includes('sentry')) && website) {
+      // Discard error-tracking / dead-guessed emails instead of fabricating fake careers@domain.com
+      if (contactEmail && (contactEmail.includes('eightfold.ai') || contactEmail.includes('vs-errors') || contactEmail.includes('sentry') || isAutoGuessedDeadLegalDomain(contactEmail.split('@')[1] || '', company.name))) {
+        contactEmail = '';
+        company.contact_email = '';
+        await ScraperModel.updateCompany(company.id, { contact_email: '' });
+      }
+      if (!contactEmail && careerUrl && careerUrl.startsWith('http')) {
         try {
-          const host = new URL(website.startsWith('http') ? website : `https://${website}`).hostname.replace(/^www\./, '');
-          contactEmail = `careers@${host}`;
-          await ScraperModel.updateCompany(company.id, { contact_email: contactEmail });
+          const cRes = await ComplianceService.safeFetch(careerUrl, { timeout: 6000 });
+          if (cRes.ok) {
+            const cHtml = await cRes.text();
+            const extractedMail = DiscoveryService.extractContactEmail(cHtml);
+            if (extractedMail) {
+              contactEmail = extractedMail;
+              await ScraperModel.updateCompany(company.id, { contact_email: contactEmail });
+            }
+          }
         } catch { }
       }
 
@@ -840,13 +854,24 @@ export const ScraperEngine = {
       const { savedCount, foundIds } = await ScraperModel.upsertJobsBulk(
         company.id,
         company.name,
-        contactEmail || company.contact_email,
+        contactEmail || '',
         atsProvider,
         extractionMethod,
         jobs
       );
 
-      // Stage 7: Expiry protection (Requirement 3 & 11)
+      // Stage 7: Accuracy Validation (Expected vs Extracted Proof) BEFORE expiry check so partial scans never expire valid jobs
+      const officialExpected = reportedCount != null ? reportedCount : savedCount;
+      const actualExtracted = savedCount;
+
+      if (officialExpected > 0 && actualExtracted < officialExpected * 0.95 && scanStatus === 'PASS') {
+        scanStatus = 'INCOMPLETE';
+        coverage = 'PARTIAL';
+        incompleteSections.push(`Discrepancy detected: Extracted ${actualExtracted.toLocaleString()} of ${officialExpected.toLocaleString()} expected official jobs`);
+        pendingTasks.push('Retry scan with split query pagination');
+      }
+
+      // Stage 8: Expiry protection (Requirement 3 & 11)
       // Only complete scans with newly extracted jobs (or explicit 0 openings) update missing jobs
       const isComplete = (scanStatus === 'PASS' && coverage === 'COMPLETE' && savedCount > 0) || scanStatus === 'NO_OPENINGS';
       if (isComplete) {
@@ -862,19 +887,9 @@ export const ScraperEngine = {
       await ScraperModel.updateCompany(company.id, {
         last_scanned_at: new Date().toISOString(),
       });
+      await ScraperModel.applySmartScheduleAfterScan(company.id, actualExtracted).catch(() => null);
 
       const duration = Number(((Date.now() - startTime) / 1000).toFixed(1));
-
-      // Stage 8: Accuracy Validation (Expected vs Extracted Proof)
-      const officialExpected = reportedCount != null ? reportedCount : savedCount;
-      const actualExtracted = savedCount;
-
-      if (officialExpected > 0 && actualExtracted < officialExpected * 0.95 && scanStatus === 'PASS') {
-        scanStatus = 'INCOMPLETE';
-        coverage = 'PARTIAL';
-        incompleteSections.push(`Discrepancy detected: Extracted ${actualExtracted.toLocaleString()} of ${officialExpected.toLocaleString()} expected official jobs`);
-        pendingTasks.push('Retry scan with split query pagination');
-      }
 
       const scanRun = await ScraperModel.createScanRun({
         company_id: company.id,
@@ -908,7 +923,7 @@ export const ScraperEngine = {
       try {
         const prevRuns = await ScraperModel.getScanRuns(company.id, 2);
         prevCount = prevRuns[1]?.reported_job_count || prevRuns[1]?.jobs_found || 0;
-      } catch {}
+      } catch { }
 
       await ScraperAlertService.evaluateScan({
         companyId: company.id,
@@ -941,31 +956,33 @@ export const ScraperEngine = {
 
       await ScraperModel.updateCompany(company.id, {
         access_status: 'ALLOWED',
-        verification_status: 'Verified',
+        verification_status: preservedCount > 0 ? 'Verified' : company.verification_status,
+        last_scanned_at: new Date().toISOString(),
       });
+      await ScraperModel.applySmartScheduleAfterScan(company.id, preservedCount).catch(() => null);
 
       const scanRun = await ScraperModel.createScanRun({
         company_id: company.id,
         company_name: company.name,
-        status: preservedCount > 0 ? 'PASS' : 'NO_OPENINGS',
-        coverage: 'COMPLETE',
+        status: preservedCount > 0 ? 'PASS' : 'SOURCE_ERROR',
+        coverage: preservedCount > 0 ? 'COMPLETE' : 'UNKNOWN',
         extraction_method: extractionMethod,
         jobs_found: preservedCount,
         reported_job_count: preservedCount,
         pages_visited: pagesVisited,
         duration_seconds: duration,
-        failed_stage: '',
-        http_status_summary: '200 OK (Zero-Job Safety Protected)',
-        incomplete_sections: [],
+        failed_stage: preservedCount > 0 ? '' : 'Extract',
+        http_status_summary: preservedCount > 0 ? '200 OK (Zero-Job Safety Protected)' : (error.message || 'Source unreachable').slice(0, 180),
+        incomplete_sections: preservedCount > 0 ? [] : [error.message || 'Source portal unreachable'],
         pending_tasks: [],
         outcome_notes: preservedCount > 0
           ? `Successfully preserved ${preservedCount.toLocaleString()} verified jobs via Zero-Job Safety protection.`
-          : 'Zero active openings currently listed on portal.',
-        retry_outcome: 'Not needed',
+          : `Scan error: ${error.message || 'Career portal unreachable or blocked.'}`,
+        retry_outcome: preservedCount > 0 ? 'Not needed' : 'Logged as SOURCE_ERROR',
       });
 
       return {
-        status: preservedCount > 0 ? 'PASS' : 'NO_OPENINGS',
+        status: preservedCount > 0 ? 'PASS' : 'SOURCE_ERROR',
         scanRun,
         jobsExtracted: preservedCount,
         reportedCount: preservedCount,

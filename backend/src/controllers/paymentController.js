@@ -2,6 +2,7 @@ import Razorpay from 'razorpay';
 import crypto from 'crypto';
 import { env } from '../config/env.js';
 import { pool } from '../config/db.js';
+import { extractAttributionFromRequest, recordFunnelEvent, syncRazorpayRevenueData } from '../services/revenueAttributionService.js';
 
 const getRazorpayInstance = () => {
   return new Razorpay({
@@ -10,14 +11,45 @@ const getRazorpayInstance = () => {
   });
 };
 
+const CURRENCY_INR_FALLBACK_RATES = {
+  INR: 1,
+  USD: 84,
+  GBP: 106,
+  EUR: 91,
+  AED: 23,
+  CAD: 61,
+  AUD: 55,
+  SGD: 63,
+};
+
 /**
  * 1. Create a Razorpay Order
  */
 export async function createOrder(req, res, next) {
   try {
-    const { planId, planName, amount, role, guestEmail } = req.body;
+    const { planId, planName, amount, role, guestEmail, countryCode, currency, jobId } = req.body;
 
-    if (!amount || Number(amount) <= 0) {
+    // Resolve dynamic country-wise price from DB if planId & countryCode provided
+    let resolvedAmount = Number(amount) || 0;
+    let resolvedCurrency = String(currency || 'INR').toUpperCase().trim() || 'INR';
+    let foundPlan = null;
+    if (planId && !isNaN(parseInt(planId, 10))) {
+      const pRes = await pool.query('SELECT * FROM plans WHERE id = $1', [parseInt(planId, 10)]).catch(() => ({ rows: [] }));
+      foundPlan = pRes.rows[0] || null;
+      if (foundPlan) {
+        const cp = foundPlan.country_prices && typeof foundPlan.country_prices === 'object' ? foundPlan.country_prices : {};
+        const cUpper = String(countryCode || '').toUpperCase().trim();
+        if (cUpper && cUpper !== 'IN' && cp[cUpper] && Number(cp[cUpper].amount) > 0) {
+          resolvedAmount = Number(cp[cUpper].amount);
+          resolvedCurrency = String(cp[cUpper].currency || resolvedCurrency).toUpperCase();
+        } else if (!resolvedAmount) {
+          const m = String(foundPlan.price_amount || '').match(/[\d,]+(?:\.\d+)?/);
+          if (m) resolvedAmount = Number(m[0].replace(/,/g, ''));
+        }
+      }
+    }
+
+    if (!resolvedAmount || resolvedAmount <= 0) {
       return res.status(400).json({ success: false, error: 'Valid plan amount is required' });
     }
 
@@ -30,44 +62,95 @@ export async function createOrder(req, res, next) {
       }
     }
 
-    const amountInPaise = Math.round(Number(amount) * 100);
     const receipt = `rcpt_${Date.now().toString().slice(-10)}_${Math.floor(Math.random() * 1000)}`;
-
+    const attr = extractAttributionFromRequest(req);
     const razorpay = getRazorpayInstance();
-    const order = await razorpay.orders.create({
-      amount: amountInPaise,
-      currency: 'INR',
-      receipt,
-      notes: {
-        planId: planId ? String(planId) : 'custom',
-        planName: planName || 'LucoHire Plan',
-        role: role || (req.user ? req.user.role : 'candidate'),
-        userEmail: req.user ? req.user.email : cleanGuestEmail,
-      },
-    });
+    let chargeCurrency = resolvedCurrency;
+    let amountInSubunits = Math.round(resolvedAmount * 100);
+    let order = null;
+
+    try {
+      order = await razorpay.orders.create({
+        amount: amountInSubunits,
+        currency: chargeCurrency,
+        receipt,
+        notes: {
+          planId: planId ? String(planId) : 'custom',
+          planName: planName || foundPlan?.name || 'LucoHire Plan',
+          role: role || (req.user ? req.user.role : 'candidate'),
+          userEmail: req.user ? req.user.email : cleanGuestEmail,
+          countryCode: countryCode || 'IN',
+          requestedCurrency: resolvedCurrency,
+          landingPage: attr.landingPage,
+          ...(jobId ? { jobId: String(jobId) } : {}),
+        },
+      });
+    } catch (currencyErr) {
+      // Fallback to INR if Razorpay merchant account only supports domestic INR
+      if (chargeCurrency !== 'INR') {
+        const rate = CURRENCY_INR_FALLBACK_RATES[chargeCurrency] || 84;
+        chargeCurrency = 'INR';
+        amountInSubunits = Math.max(100, Math.round(resolvedAmount * rate * 100));
+        order = await razorpay.orders.create({
+          amount: amountInSubunits,
+          currency: 'INR',
+          receipt,
+          notes: {
+            planId: planId ? String(planId) : 'custom',
+            planName: planName || foundPlan?.name || 'LucoHire Plan',
+            role: role || (req.user ? req.user.role : 'candidate'),
+            userEmail: req.user ? req.user.email : cleanGuestEmail,
+            countryCode: countryCode || 'IN',
+            requestedCurrency: `${resolvedCurrency} ${resolvedAmount}`,
+            landingPage: attr.landingPage,
+            ...(jobId ? { jobId: String(jobId) } : {}),
+          },
+        });
+      } else {
+        throw currencyErr;
+      }
+    }
 
     // Save order in database
     const userId = req.user ? req.user.id : null;
     const userEmail = req.user ? req.user.email : null;
     const userRole = req.user ? req.user.role : (role || 'candidate');
+    const parsedJobId = jobId && !isNaN(parseInt(jobId, 10)) ? parseInt(jobId, 10) : null;
 
     await pool.query(
-      `INSERT INTO payments (user_id, user_email, user_role, plan_id, plan_name, amount, currency, razorpay_order_id, status, receipt, guest_email)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      `INSERT INTO payments (user_id, user_email, user_role, plan_id, plan_name, amount, currency, razorpay_order_id, status, receipt, guest_email, job_id, landing_page, visitor_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [
         userId,
         userEmail,
         userRole,
         planId ? String(planId) : null,
-        planName || 'LucoHire Premium Plan',
-        amountInPaise,
-        'INR',
+        planName || foundPlan?.name || 'LucoHire Premium Plan',
+        amountInSubunits,
+        chargeCurrency,
         order.id,
         'created',
         receipt,
         req.user ? null : cleanGuestEmail,
+        parsedJobId,
+        attr.landingPage,
+        attr.visitorId,
       ]
     );
+
+    recordFunnelEvent({
+      visitorId: attr.visitorId,
+      landingPage: attr.landingPage,
+      currentPage: '/checkout',
+      stage: 'CHECKOUT',
+      userId,
+      userEmail: userEmail || cleanGuestEmail,
+      userRole,
+      razorpayOrderId: order.id,
+      planName: planName || foundPlan?.name || 'LucoHire Plan',
+      amountInr: chargeCurrency === 'INR' ? amountInSubunits / 100 : resolvedAmount * (CURRENCY_INR_FALLBACK_RATES[resolvedCurrency] || 84),
+      currency: chargeCurrency,
+    }).catch(() => {});
 
     return res.status(201).json({
       success: true,
@@ -75,7 +158,7 @@ export async function createOrder(req, res, next) {
       amount: order.amount,
       currency: order.currency,
       keyId: env.razorpay.keyId,
-      planName: planName || 'LucoHire Plan',
+      planName: planName || foundPlan?.name || 'LucoHire Plan',
     });
   } catch (err) {
     console.error('[RAZORPAY CREATE ORDER ERROR]', err);
@@ -173,7 +256,7 @@ export async function verifyPayment(req, res, next) {
     // Determine plan uses from plans table
     let planUses = 5;
     let foundPlan = null;
-    const targetPlanId = planId || payment?.plan_id;
+    const targetPlanId = payment?.plan_id;
     if (targetPlanId && !isNaN(parseInt(targetPlanId, 10))) {
       const pRes = await pool.query('SELECT * FROM plans WHERE id = $1', [parseInt(targetPlanId, 10)]).catch(() => ({ rows: [] }));
       foundPlan = pRes.rows[0];
@@ -199,16 +282,30 @@ export async function verifyPayment(req, res, next) {
       [userId || null, userEmail || '', userRole, foundPlan?.id || null, targetPlan, planUses, razorpay_payment_id]
     ).catch((e) => console.warn('Could not insert user_credits:', e.message));
 
+    const addedCvLimit = userRole === 'recruiter' ? Math.max(0, Number(foundPlan?.cv_limit) || 0) : 0;
+
     if (userId) {
       const table = (userRole === 'recruiter') ? 'recruiters' : 'candidates';
-      await pool.query(
-        `UPDATE ${table} 
-         SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now(),
-             credits_total = COALESCE(credits_total, 0) + $3,
-             credits_remaining = COALESCE(credits_remaining, 0) + $3
-         WHERE id = $4`,
-        [targetPlan, expiresAt, planUses, userId]
-      ).catch((e) => console.warn(`Could not update ${table} is_paid by id:`, e));
+      if (table === 'recruiters') {
+        await pool.query(
+          `UPDATE recruiters 
+           SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now(),
+               credits_total = COALESCE(credits_total, 0) + $3,
+               credits_remaining = COALESCE(credits_remaining, 0) + $3,
+               cv_limit = COALESCE(cv_limit, 0) + $4
+           WHERE id = $5`,
+          [targetPlan, expiresAt, planUses, addedCvLimit, userId]
+        ).catch((e) => console.warn(`Could not update ${table} is_paid by id:`, e));
+      } else {
+        await pool.query(
+          `UPDATE candidates 
+           SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now(),
+               credits_total = COALESCE(credits_total, 0) + $3,
+               credits_remaining = COALESCE(credits_remaining, 0) + $3
+           WHERE id = $4`,
+          [targetPlan, expiresAt, planUses, userId]
+        ).catch((e) => console.warn(`Could not update ${table} is_paid by id:`, e));
+      }
     }
     if (userEmail) {
       await pool.query(
@@ -223,11 +320,53 @@ export async function verifyPayment(req, res, next) {
         `UPDATE recruiters 
          SET is_paid = true, plan = $1, plan_expires_at = $2, auto_renew = true, last_renewed_at = now(),
              credits_total = COALESCE(credits_total, 0) + $3,
-             credits_remaining = COALESCE(credits_remaining, 0) + $3
-         WHERE LOWER(email) = LOWER($4)`,
-        [targetPlan, expiresAt, planUses, userEmail]
+             credits_remaining = COALESCE(credits_remaining, 0) + $3,
+             cv_limit = COALESCE(cv_limit, 0) + $4
+         WHERE LOWER(email) = LOWER($5)`,
+        [targetPlan, expiresAt, planUses, addedCvLimit, userEmail]
       ).catch((e) => console.warn('Could not update recruiter is_paid by email:', e));
     }
+
+    // If Job Boost purchase or jobId present, mark recruiter job boosted for 7 days
+    const targetJobId = req.body?.jobId || payment?.job_id;
+    let boostedJobId = null;
+    if (targetJobId && !isNaN(parseInt(targetJobId, 10))) {
+      await pool.query(
+        `UPDATE recruiter_jobs
+         SET is_boosted = true, boosted_until = now() + interval '7 days'
+         WHERE id = $1`,
+        [parseInt(targetJobId, 10)]
+      ).catch(() => { });
+      boostedJobId = parseInt(targetJobId, 10);
+    }
+
+    await pool.query(
+      `INSERT INTO user_activity_logs (user_id, user_role, user_email, event_type, details)
+       VALUES ($1, $2, $3, 'payment_verified', $4)`,
+      [
+        userId || null,
+        userRole || 'candidate',
+        userEmail || payment?.guest_email || '',
+        JSON.stringify({ plan: targetPlan, payment_id: razorpay_payment_id, cv_limit_added: addedCvLimit, boosted_job_id: boostedJobId }),
+      ]
+    ).catch(() => { });
+
+    const payAttr = extractAttributionFromRequest(req);
+    recordFunnelEvent({
+      visitorId: payAttr.visitorId || payment?.visitor_id || '',
+      landingPage: payment?.landing_page || payAttr.landingPage,
+      currentPage: '/checkout',
+      stage: 'PAYMENT',
+      userId,
+      userEmail: userEmail || payment?.guest_email || '',
+      userRole: userRole || 'candidate',
+      razorpayOrderId: razorpay_order_id,
+      razorpayPaymentId: razorpay_payment_id,
+      planName: targetPlan,
+      amountInr: payment?.amount ? Number(payment.amount) / 100 : 0,
+      currency: payment?.currency || 'INR',
+    }).catch(() => {});
+    syncRazorpayRevenueData({ triggerType: 'payment_verify' }).catch(() => {});
 
     return res.json({
       success: true,
@@ -239,6 +378,8 @@ export async function verifyPayment(req, res, next) {
       autoRenew: true,
       daysRemaining: durationDays,
       credits_added: planUses,
+      cv_limit_added: addedCvLimit,
+      boostedJobId,
     });
   } catch (err) {
     console.error('[RAZORPAY VERIFY ERROR]', err);
@@ -322,7 +463,7 @@ export async function claimPayment(req, res) {
     // Determine plan uses from plans table
     let planUses = 5;
     let foundPlan = null;
-    const targetPlanId = planId || payment?.plan_id;
+    const targetPlanId = payment?.plan_id;
     if (targetPlanId && !isNaN(parseInt(targetPlanId, 10))) {
       const pRes = await pool.query('SELECT * FROM plans WHERE id = $1', [parseInt(targetPlanId, 10)]).catch(() => ({ rows: [] }));
       foundPlan = pRes.rows[0];
@@ -427,8 +568,13 @@ export async function recoverGuestPaymentsByVerifiedEmail(userRow, role) {
  * 3. Get Public Razorpay Key ID
  */
 export async function getRazorpayKey(req, res) {
+  const keyId = String(env.razorpay.keyId || '').trim();
+  const mode = keyId.startsWith('rzp_live_') ? 'LIVE' : 'TEST';
+  const keyMasked = keyId ? `${keyId.slice(0, 12)}...${keyId.slice(-4)}` : 'Not Configured';
   return res.json({
-    keyId: env.razorpay.keyId,
+    keyId,
+    mode,
+    keyMasked,
   });
 }
 

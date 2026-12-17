@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { fetchSitePage } from '../api';
 import { getDefaultPage } from '../utils/sitePages';
 import { sanitizeRich, toHtml } from '../utils/richText';
+import { loadEditorFonts, loadSecondaryFonts } from '../utils/editorFonts';
+import { updatePageSeo, setHomePageSeo } from '../utils/seo';
 import SiteHeader, { SiteNavActions } from './SiteHeader';
 import SiteFooter, { SiteFooterProps } from './SiteFooter';
 import ContactSection from './ContactSection';
@@ -35,10 +37,24 @@ export default function SitePageView({ slug, freelancersEnabled, currentUser, na
   }, [slug]);
 
   useEffect(() => {
-    const previousTitle = document.title;
-    if (page?.title) document.title = `${page.title} – LucoHire`;
-    return () => { document.title = previousTitle; };
-  }, [page?.title]);
+    loadEditorFonts();
+    loadSecondaryFonts();
+  }, []);
+
+  useEffect(() => {
+    const t = page?.title ? `${page.title} – LucoHire` : 'LucoHire';
+    const desc = page?.title
+      ? `${page.title} on LucoHire — free ATS resume check, verified company jobs, and freelance marketplace.`
+      : 'LucoHire platform information and policies.';
+    updatePageSeo({
+      title: t,
+      description: desc,
+      canonicalUrl: `https://lucohire.com/#/p/${encodeURIComponent(slug)}`,
+    });
+    return () => {
+      setHomePageSeo();
+    };
+  }, [page?.title, slug]);
 
   const safeHtml = useMemo(() => (page ? sanitizeRich(toHtml(page.content)) : ''), [page]);
   const heading = page?.title || fallback?.title || '';

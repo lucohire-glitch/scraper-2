@@ -3,105 +3,166 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useRef, useEffect } from 'react';
-import LucoLogo from './components/LucoLogo';
-import AuthModal from './components/AuthModal';
+import React, { useState, useRef, useEffect, Suspense, lazy } from 'react';
+import { LucoBrand } from './components/LucoLogo';
 import LandingPage from './components/LandingPage';
-import RoleChooserModal from './components/RoleChooserModal';
-import CandidateRegistration from './components/CandidateRegistration';
-import CandidateJobRegistration from './components/CandidateJobRegistration';
-import RecruiterRegistration from './components/RecruiterRegistration';
-import CandidateDashboard from './components/CandidateDashboard';
-import EmployerDashboard from './components/EmployerDashboard';
-import ResumeCheckView from './components/ResumeCheckView';
-import ResumeAnalyzerView from './components/ResumeAnalyzerView';
-import FreelancersView from './components/FreelancersView';
-import AdminPortal from './components/AdminPortal';
-import UpgradeSuccessModal from './components/UpgradeSuccessModal';
-import PlanChoiceModal from './components/PlanChoiceModal';
-import SitePageView from './components/SitePageView';
 import SiteFooter from './components/SiteFooter';
 import LiveStatsTopBar from './components/LiveStatsTopBar';
 import { slugFromHash, pageHref } from './utils/sitePages';
-import { logout, getCurrentUser, getUserRole, getSiteSettings, createPaymentOrder, verifyPaymentSignature, claimGuestPayment, loadRazorpayScript, toggleAutoRenewSubscription, fetchCreditBalance, UserCreditBalance } from './api';
+import { updatePageSeo, setHomePageSeo } from './utils/seo';
+import { initFirstTouchAttribution, trackFunnelStage } from './utils/funnelTracker';
+import { logout, getCurrentUser, getUserRole, getSiteSettings, fetchCreditBalance, UserCreditBalance } from './publicApi';
+
+const AuthModal = lazy(() => import('./components/AuthModal'));
+const RoleChooserModal = lazy(() => import('./components/RoleChooserModal'));
+const CandidateRegistration = lazy(() => import('./components/CandidateRegistration'));
+const CandidateJobRegistration = lazy(() => import('./components/CandidateJobRegistration'));
+const RecruiterRegistration = lazy(() => import('./components/RecruiterRegistration'));
+const CandidateDashboard = lazy(() => import('./components/CandidateDashboard'));
+const EmployerDashboard = lazy(() => import('./components/EmployerDashboard'));
+const ResumeAnalyzerView = lazy(() => import('./components/ResumeAnalyzerView'));
+const ResumeCheckView = lazy(() => import('./components/ResumeCheckView'));
+const FreelancersView = lazy(() => import('./components/FreelancersView'));
+const AdminPortal = lazy(() => import('./components/AdminPortal'));
+import SitePageView from './components/SitePageView';
+import JobDetailPage from './components/JobDetailPage';
+import JobCollectionPage from './components/JobCollectionPage';
+import { ContentGuidePage, type ContentPageType } from './components/ContentGuidePage';
+const UpgradeSuccessModal = lazy(() => import('./components/UpgradeSuccessModal'));
+const PlanChoiceModal = lazy(() => import('./components/PlanChoiceModal'));
+
+function parseContentRouteFromPath(pathname: string): { pageType: ContentPageType; slug: string } | null {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  const defs: Array<{ prefix: string; pageType: ContentPageType }> = [
+    { prefix: '/resume-examples', pageType: 'resume_example' },
+    { prefix: '/interview-questions', pageType: 'interview_questions' },
+    { prefix: '/salary-guide', pageType: 'salary_guide' },
+    { prefix: '/career-guide', pageType: 'career_guide' },
+  ];
+  for (const d of defs) {
+    if (clean === d.prefix) return { pageType: d.pageType, slug: '' };
+    if (clean.startsWith(`${d.prefix}/`)) {
+      const rest = clean.slice(d.prefix.length + 1);
+      if (rest && !rest.includes('/')) {
+        return { pageType: d.pageType, slug: decodeURIComponent(rest).toLowerCase() };
+      }
+    }
+  }
+  return null;
+}
+
+const ViewLoadingFallback = (
+  <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#4A3AE0', fontWeight: 600, fontSize: 15 }}>
+    Loading…
+  </div>
+);
 
 const PENDING_PAID_KEY = 'luco_pending_paid_plan';
 
-const SKILLS = [
-  "Logo Design", "React Developer", "Video Editing", "Content Writing", "SEO Expert",
-  "UI/UX Designer", "WordPress Developer", "Social Media Marketing", "Voice-over Artist",
-  "Data Entry", "App Developer", "Python Developer", "Graphic Designer", "Photographer",
-  "Translator", "Virtual Assistant", "Copywriter", "Illustrator", "3D Animator",
-  "Digital Marketer", "Video Editor", "Brand Designer", "SaaS Content Writer"
-];
-
-const CHK = (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M20 6 9 17l-5-5" />
-  </svg>
-);
-
-const PRICING = {
-  freelancer: {
-    color: 'var(--wa)',
-    tint: 'var(--wa-tint)',
-    freeAmt: '₹0',
-    freeUnit: '/forever',
-    free: [
-      'Create your full profile',
-      'Show up in search & get notified of matching requirements',
-      'Accept requirements & message clients',
-      'Unlimited applications'
-    ],
-    premAmt: 'From ₹49',
-    premUnit: '/month',
-    prem: [
-      'Verified badge — ID, payment & portfolio checked',
-      'Profile boost — placed above unverified profiles',
-      'Priority on new matching requirements'
-    ],
-    why: '<b>Free</b> gets you listed and matched. <b>Verified + Boosted</b> gets you picked first.',
-    social: '2,300+ freelancers already verified or boosted',
-    cta: 'Get Verified — from ₹49/month'
-  },
-  recruiter: {
-    color: 'var(--amber)',
-    tint: 'var(--amber-tint)',
-    freeAmt: '₹0',
-    freeUnit: '/forever',
-    free: [
-      'Post unlimited requirements',
-      'Search & browse every profile',
-      'Open full profiles, no limit',
-      'Message your first 4 freelancers per requirement'
-    ],
-    premAmt: '₹1,499',
-    premUnit: '/month',
-    prem: [
-      'Unlimited messages to freelancers',
-      'AI-shortlisted top 5–6 matches per requirement',
-      'Priority support'
-    ],
-    why: '<b>Free</b> lets you browse everyone. <b>Premium</b> tells you exactly who to message first.',
-    social: '1,100+ businesses hiring on LucoHire',
-    cta: 'Upgrade ₹1,499/month'
-  }
+type JobCollectionState = {
+  type: 'company' | 'city' | 'role' | 'category' | 'category_city';
+  slug: string;
+  cleanPath?: string;
+  citySlug?: string;
 };
 
+function parseJobsRouteFromPath(pathname: string): {
+  isJobsRoute: boolean;
+  collection: JobCollectionState | null;
+  jobIdOrSlug: string;
+} {
+  const p = String(pathname || '');
+  const cleanCityMatch = p.match(/^\/jobs-in-([a-z0-9-]+)\/?$/i);
+  if (cleanCityMatch) {
+    const city = decodeURIComponent(cleanCityMatch[1]).toLowerCase();
+    return { isJobsRoute: true, collection: { type: 'city', slug: city, cleanPath: `/jobs-in-${city}`, citySlug: city }, jobIdOrSlug: '' };
+  }
+  const cleanCatCityMatch = p.match(/^\/([a-z0-9-]+)-jobs-in-([a-z0-9-]+)\/?$/i);
+  if (cleanCatCityMatch) {
+    const cat = decodeURIComponent(cleanCatCityMatch[1]).toLowerCase();
+    const city = decodeURIComponent(cleanCatCityMatch[2]).toLowerCase();
+    return {
+      isJobsRoute: true,
+      collection: { type: 'category_city', slug: `${cat}-in-${city}`, cleanPath: `/${cat}-jobs-in-${city}`, citySlug: city },
+      jobIdOrSlug: '',
+    };
+  }
+  const cleanCompanyMatch = p.match(/^\/company-([a-z0-9-]+)-jobs\/?$/i);
+  if (cleanCompanyMatch) {
+    const comp = decodeURIComponent(cleanCompanyMatch[1]).toLowerCase();
+    return {
+      isJobsRoute: true,
+      collection: { type: 'company', slug: comp, cleanPath: `/company-${comp}-jobs` },
+      jobIdOrSlug: '',
+    };
+  }
+  const cleanCatMatch = p.match(/^\/([a-z0-9-]+)-jobs\/?$/i);
+  if (cleanCatMatch) {
+    const cat = decodeURIComponent(cleanCatMatch[1]).toLowerCase();
+    return { isJobsRoute: true, collection: { type: 'category', slug: cat, cleanPath: `/${cat}-jobs` }, jobIdOrSlug: '' };
+  }
+  const colMatch = p.match(/^\/jobs\/(company|city|role)\/([^/?#]+)/i);
+  if (colMatch) {
+    return {
+      isJobsRoute: true,
+      collection: { type: colMatch[1].toLowerCase() as 'company' | 'city' | 'role', slug: decodeURIComponent(colMatch[2]) },
+      jobIdOrSlug: '',
+    };
+  }
+  const jobMatch = p.match(/^\/jobs\/([^/?#]+)/i);
+  if (jobMatch) {
+    return { isJobsRoute: true, collection: null, jobIdOrSlug: decodeURIComponent(jobMatch[1]) };
+  }
+  if (/^\/jobs\/?$/i.test(p)) {
+    return { isJobsRoute: true, collection: null, jobIdOrSlug: '' };
+  }
+  return { isJobsRoute: false, collection: null, jobIdOrSlug: '' };
+}
+
 export default function App() {
-  const [pricingTab, setPricingTab] = useState<'freelancer' | 'recruiter'>('freelancer');
+  const [pricingTab] = useState<'freelancer' | 'recruiter'>('freelancer');
   const [targetPricingTab, setTargetPricingTab] = useState<'candidate' | 'recruiter' | 'freelancer' | null>(null);
-  const [activeFilter, setActiveFilter] = useState('all');
-  const [searchInputVal, setSearchInputVal] = useState('');
-  const [suggestVisible, setSuggestVisible] = useState(false);
-  const [favorites, setFavorites] = useState<Record<string, boolean>>({});
 
   // Modals & Screen states
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isFreelancersViewOpen, setIsFreelancersViewOpen] = useState(false);
-  const [isResumeCheckOpen, setIsResumeCheckOpen] = useState(false);
-  const [isJobsSearchOpen, setIsJobsSearchOpen] = useState(false);
-  const [jobsSearchQuery, setJobsSearchQuery] = useState('');
+  const [isResumeCheckOpen, setIsResumeCheckOpen] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      const p = window.location.pathname.toLowerCase();
+      return p === '/resume-check' || p === '/resume-check/';
+    }
+    return false;
+  });
+  const [isJobsSearchOpen, setIsJobsSearchOpen] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return parseJobsRouteFromPath(window.location.pathname).isJobsRoute;
+    }
+    return false;
+  });
+  const [jobsSearchQuery, setJobsSearchQuery] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('q') || '';
+    }
+    return '';
+  });
+  const [jobCollection, setJobCollection] = useState<JobCollectionState | null>(() => {
+    if (typeof window !== 'undefined') {
+      return parseJobsRouteFromPath(window.location.pathname).collection;
+    }
+    return null;
+  });
+  const [initialJobId, setInitialJobId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return parseJobsRouteFromPath(window.location.pathname).jobIdOrSlug;
+    }
+    return '';
+  });
+  const [contentRoute, setContentRoute] = useState<{ pageType: ContentPageType; slug: string } | null>(() => {
+    if (typeof window !== 'undefined') {
+      return parseContentRouteFromPath(window.location.pathname);
+    }
+    return null;
+  });
   const [resumeSearchQuery, setResumeSearchQuery] = useState('');
   const [isAdminOpen, setIsAdminOpen] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
@@ -111,7 +172,18 @@ export default function App() {
     }
     return false;
   });
-  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [resetPasswordToken, setResetPasswordToken] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('reset_token') || '';
+    }
+    return '';
+  });
+  const [isAuthOpen, setIsAuthOpen] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return Boolean(new URLSearchParams(window.location.search).get('reset_token'));
+    }
+    return false;
+  });
   // Footer / service pages (#/p/<slug>)
   const [sitePageSlug, setSitePageSlug] = useState<string | null>(() =>
     typeof window !== 'undefined' ? slugFromHash(window.location.hash) : null
@@ -134,7 +206,7 @@ export default function App() {
   const [upgradeSuccessModal, setUpgradeSuccessModal] = useState<any>(null);
   const [freelancersEnabled, setFreelancersEnabled] = useState<boolean>(() => {
     const cached = typeof window !== 'undefined' ? localStorage.getItem('luco_freelancers_enabled') : null;
-    return cached !== null ? cached === 'true' : true;
+    return cached !== null ? cached === 'true' : false;
   });
 
   useEffect(() => {
@@ -151,14 +223,12 @@ export default function App() {
     window.addEventListener('focus', syncSetting);
     const onVisChange = () => { if (!document.hidden) syncSetting(); };
     document.addEventListener('visibilitychange', onVisChange);
-    const pollTimer = setInterval(syncSetting, 2500);
 
     return () => {
       window.removeEventListener('luco_settings_updated', syncSetting);
       window.removeEventListener('storage', syncSetting);
       window.removeEventListener('focus', syncSetting);
       document.removeEventListener('visibilitychange', onVisChange);
-      clearInterval(pollTimer);
     };
   }, []);
 
@@ -166,13 +236,18 @@ export default function App() {
   const [isUsesFinishedModalOpen, setIsUsesFinishedModalOpen] = useState(false);
 
   const loadCredits = () => {
+    const hasSession = !!(getCurrentUser() || localStorage.getItem('token') || localStorage.getItem('luco_token'));
+    if (!hasSession) {
+      setCreditBalance(null);
+      return;
+    }
     fetchCreditBalance()
       .then((bal) => {
         if (bal && bal.success) {
           setCreditBalance(bal);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   };
 
   useEffect(() => {
@@ -202,12 +277,18 @@ export default function App() {
   });
   const claimingRef = useRef(false);
 
-  const handleUpgradePlan = async (plan: any, guestIntent?: 'signin' | 'register', guestEmail?: string) => {
-    const isLoggedIn = !!(currentUser || localStorage.getItem('token') || localStorage.getItem('luco_token'));
+  const handleUpgradePlan = async (
+    plan: any,
+    guestIntent?: 'signin' | 'register',
+    guestEmail?: string,
+    paymentMeta?: { countryCode: string; dialCode: string; mobile: string; currency: string; amount: number }
+  ) => {
+    const activeUser = currentUser || getCurrentUser();
+    const isLoggedIn = !!(activeUser && activeUser.email);
     const isGuest = !isLoggedIn;
 
-    // Guest: first ask "I have an account / I want to register"
-    if (isGuest && !guestIntent) {
+    // Guest: first ask to enter email & country/mobile to pay or sign up / sign in first
+    if (isGuest && !guestIntent && !guestEmail) {
       setPlanChoice(plan);
       return;
     }
@@ -216,6 +297,7 @@ export default function App() {
       setIsPaymentLoading(true);
 
       // 1. Ensure Razorpay checkout script is loaded
+      const { loadRazorpayScript, createPaymentOrder, verifyPaymentSignature } = await import('./api');
       const isLoaded = await loadRazorpayScript();
       if (!isLoaded) {
         alert('Could not load Razorpay Payment Gateway. Please check your internet connection.');
@@ -223,9 +305,13 @@ export default function App() {
         return;
       }
 
-      // 2. Determine price and title
+      // 2. Determine price, country, currency and title
+      const countryCode = paymentMeta?.countryCode || plan?.selectedCountry || 'IN';
+      const currency = paymentMeta?.currency || plan?.currency || 'INR';
       let priceNum = 499;
-      if (typeof plan?.price === 'number') {
+      if (typeof paymentMeta?.amount === 'number' && paymentMeta.amount > 0) {
+        priceNum = paymentMeta.amount;
+      } else if (typeof plan?.price === 'number') {
         priceNum = plan.price;
       } else if (plan?.price_amount) {
         const match = String(plan.price_amount).match(/\d[\d,]*/);
@@ -247,25 +333,32 @@ export default function App() {
         planName: planTitle,
         amount: priceNum,
         role: planRole,
-        userEmail: currentUser?.email,
-        guestEmail: isGuest ? guestEmail : undefined
+        userEmail: activeUser?.email || guestEmail,
+        guestEmail: isGuest ? guestEmail : undefined,
+        countryCode,
+        currency,
+        jobId: plan?.jobId,
       });
+
+      const contactPhone = paymentMeta?.mobile
+        ? `${paymentMeta.dialCode || ''}${paymentMeta.mobile}`
+        : (currentUser?.mobile || '');
 
       // 4. Open Razorpay Checkout modal
       const options = {
         key: orderData.keyId,
         amount: orderData.amount,
-        currency: orderData.currency || 'INR',
+        currency: orderData.currency || currency || 'INR',
         name: 'LucoHire',
         description: `Upgrade to ${planTitle}`,
         order_id: orderData.orderId,
         prefill: {
           name: currentUser?.name || '',
           email: currentUser?.email || guestEmail || '',
-          contact: currentUser?.mobile || ''
+          contact: contactPhone
         },
         theme: {
-          color: '#4F46E5'
+          color: '#4A3AE0'
         },
         handler: async (response: any) => {
           try {
@@ -275,7 +368,8 @@ export default function App() {
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature,
               planName: planTitle,
-              planId: plan?.id
+              planId: plan?.id,
+              jobId: plan?.jobId,
             });
 
             // Guest payment: remember proof of payment and send user to Sign In / Sign Up
@@ -373,11 +467,11 @@ export default function App() {
     }
 
     claimingRef.current = true;
-    claimGuestPayment({
+    import('./api').then(({ claimGuestPayment }) => claimGuestPayment({
       razorpay_order_id: pending.razorpay_order_id,
       razorpay_payment_id: pending.razorpay_payment_id,
       razorpay_signature: pending.razorpay_signature,
-    })
+    }))
       .then((res: any) => {
         localStorage.removeItem(PENDING_PAID_KEY);
         setHasPendingPaid(false);
@@ -444,9 +538,12 @@ export default function App() {
     triggerAuthToast('Signed out successfully');
   };
 
-  const searchCardRef = useRef<HTMLDivElement>(null);
-
   // Sync body scroll when modal or mobile menu is open
+  useEffect(() => {
+    initFirstTouchAttribution();
+    trackFunnelStage('VISITOR');
+  }, []);
+
   useEffect(() => {
     const isAnyOpen = isAuthOpen || isRoleChooserOpen || isCandidateRegOpen || isRecruiterRegOpen || isProfileHomeOpen || isMobileMenuOpen;
     document.body.style.overflow = isAnyOpen ? 'hidden' : '';
@@ -475,17 +572,6 @@ export default function App() {
     };
   }, []);
 
-  // Close suggest on outside click
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (searchCardRef.current && !searchCardRef.current.contains(e.target as Node)) {
-        setSuggestVisible(false);
-      }
-    }
-    document.addEventListener('click', handleClickOutside);
-    return () => document.removeEventListener('click', handleClickOutside);
-  }, []);
-
   // Hash & Route listener for direct navigation
   useEffect(() => {
     const handleNavigation = () => {
@@ -500,11 +586,21 @@ export default function App() {
       if (h === '#freelancers-page' || h === '#find-freelancer' || h === '#find-freelancers') {
         setIsFreelancersViewOpen(true);
       }
-      if (h === '#jobs' || h === '#jobsearch' || h === '#search-jobs') {
+      const parsedJobs = parseJobsRouteFromPath(window.location.pathname);
+      if (parsedJobs.isJobsRoute || h === '#jobs' || h === '#jobsearch' || h === '#search-jobs') {
         setIsJobsSearchOpen(true);
+        setJobCollection(parsedJobs.collection);
+        setInitialJobId(parsedJobs.jobIdOrSlug);
       }
-      if (h === '#resume-check' || h === '#resumecheck' || h === '#resume') {
+      if (p === '/resume-check' || p === '/resume-check/' || h === '#resume-check' || h === '#resumecheck' || h === '#resume') {
         setIsResumeCheckOpen(true);
+      }
+      const nextContent = parseContentRouteFromPath(window.location.pathname);
+      setContentRoute(nextContent);
+      if (nextContent) {
+        setIsJobsSearchOpen(false);
+        setIsResumeCheckOpen(false);
+        setIsFreelancersViewOpen(false);
       }
     };
     handleNavigation();
@@ -515,6 +611,26 @@ export default function App() {
       window.removeEventListener('popstate', handleNavigation);
     };
   }, []);
+
+  // Keep canonical & meta description synced for Resume Check and Home views
+  useEffect(() => {
+    if (isAdminOpen || sitePageSlug || isJobsSearchOpen || contentRoute) return;
+    if (isResumeCheckOpen) {
+      updatePageSeo({
+        title: 'Free AI ATS Resume Analyzer & Builder – LucoHire',
+        description: 'Upload your resume to get a free AI ATS score, 6-second recruiter verdict, missing JD keywords, and an ATS-optimized resume PDF.',
+        canonicalUrl: 'https://lucohire.com/resume-check',
+      });
+    } else if (!isFreelancersViewOpen) {
+      setHomePageSeo();
+    }
+  }, [isResumeCheckOpen, isFreelancersViewOpen, isJobsSearchOpen, isAdminOpen, sitePageSlug, contentRoute]);
+
+  useEffect(() => {
+    if (isJobsSearchOpen || isResumeCheckOpen || isFreelancersViewOpen || isAdminOpen || sitePageSlug) {
+      setContentRoute(null);
+    }
+  }, [isJobsSearchOpen, isResumeCheckOpen, isFreelancersViewOpen, isAdminOpen, sitePageSlug]);
 
   const handleBackFromAdmin = () => {
     setIsAdminOpen(false);
@@ -559,45 +675,32 @@ export default function App() {
     performScroll(id);
   };
 
-  const highlightMatch = (text: string, val: string) => {
-    const idx = text.toLowerCase().indexOf(val.toLowerCase());
-    if (idx === -1) return text;
-    return (
-      <>
-        {text.slice(0, idx)}
-        <b>{text.slice(idx, idx + val.length)}</b>
-        {text.slice(idx + val.length)}
-      </>
-    );
-  };
-
-  const getFilteredSkills = () => {
-    const val = searchInputVal.trim().toLowerCase();
-    if (!val) return SKILLS.slice(0, 7);
-    return SKILLS.filter((x) => x.toLowerCase().includes(val)).slice(0, 7);
-  };
-
-  const pickSuggest = (item: string) => {
-    setSearchInputVal(item);
-    setSuggestVisible(false);
-  };
-
-  const toggleFavorite = (id: string) => {
-    setFavorites((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const currentPricing = PRICING[pricingTab];
-
-  const planChoiceModalEl = (
-    <PlanChoiceModal
-      isOpen={!!planChoice}
-      planName={planChoice?.name || (planChoice?.badge ? `Paid (${planChoice.badge})` : ((planChoice?.role || pricingTab) === 'recruiter' ? 'Recruiter Pro' : 'Freelancer Verified'))}
-      priceLabel={planChoice?.premAmt ? `${planChoice.premAmt}${planChoice.premUnit || ''}` : (planChoice?.price ? String(planChoice.price) : undefined)}
-      loading={isPaymentLoading}
-      onChoose={(intent, email) => handleUpgradePlan(planChoice, intent, email)}
-      onClose={() => setPlanChoice(null)}
-    />
-  );
+  const planChoiceModalEl = planChoice ? (
+    <Suspense fallback={null}>
+      <PlanChoiceModal
+        isOpen={!!planChoice}
+        planName={planChoice?.name || (planChoice?.badge ? `Paid (${planChoice.badge})` : ((planChoice?.role || pricingTab) === 'recruiter' ? 'Recruiter Pro' : 'Candidate Plan'))}
+        priceLabel={planChoice?.price_amount || (planChoice?.premAmt ? `${planChoice.premAmt}${planChoice.premUnit || ''}` : (planChoice?.price ? String(planChoice.price) : undefined))}
+        plan={planChoice}
+        initialCountry={planChoice?.selectedCountry || 'IN'}
+        loading={isPaymentLoading}
+        onChoose={(intent, email, paymentMeta) => handleUpgradePlan(planChoice, intent, email, paymentMeta)}
+        onRegisterFirst={() => {
+          const p = planChoice;
+          setPlanChoice(null);
+          setPendingPlanToUpgrade(p);
+          setIsRoleChooserOpen(true);
+        }}
+        onSignInFirst={() => {
+          const p = planChoice;
+          setPlanChoice(null);
+          setPendingPlanToUpgrade(p);
+          setIsAuthOpen(true);
+        }}
+        onClose={() => setPlanChoice(null)}
+      />
+    </Suspense>
+  ) : null;
 
   const pendingPaidBannerEl = (hasPendingPaid && !currentUser) ? (
     <div
@@ -615,7 +718,11 @@ export default function App() {
 
   // If Admin Portal is open (/admin or #admin)
   if (isAdminOpen) {
-    return <AdminPortal onBackToSite={handleBackFromAdmin} />;
+    return (
+      <Suspense fallback={ViewLoadingFallback}>
+        <AdminPortal onBackToSite={handleBackFromAdmin} />
+      </Suspense>
+    );
   }
 
   // Footer service pages (About, Privacy, Terms, ...) managed from Admin → Footer Pages
@@ -628,60 +735,62 @@ export default function App() {
       if (after) setTimeout(after, 150);
     };
     return (
-      <SitePageView
-        slug={sitePageSlug}
-        freelancersEnabled={freelancersEnabled}
-        currentUser={currentUser}
-        navActions={{
-          goHome: () => leaveSitePage(),
-          goSection: (id) => leaveSitePage(() => scrollTo(id)),
-          signIn: () => leaveSitePage(() => setIsAuthOpen(true)),
-          signUp: () => leaveSitePage(() => setIsRoleChooserOpen(true)),
-          dashboard: () => leaveSitePage(() => {
-            setCandidateData(currentUser);
-            if (userRole === 'recruiter') setIsEmployerDashboardOpen(true);
-            else setIsProfileHomeOpen(true);
-          }),
-        }}
-        footerActions={{
-          onLogoClick: () => leaveSitePage(),
-          onFindJobs: () => leaveSitePage(() => {
-            if (!freelancersEnabled) setIsJobsSearchOpen(true);
-            else setIsCandidateRegOpen(true);
-          }),
-          onCheckResume: () => leaveSitePage(() => setIsResumeCheckOpen(true)),
-          onCreateProfile: () => leaveSitePage(() => setIsCandidateRegOpen(true)),
-          onPricing: () => leaveSitePage(() => scrollTo('pricingSection')),
-          onCandidatePricing: () => leaveSitePage(() => {
-            setTargetPricingTab(freelancersEnabled ? 'freelancer' : 'candidate');
-            setTimeout(() => performScroll('pricingSection'), 80);
-          }),
-          onRecruiterPricing: () => leaveSitePage(() => {
-            setTargetPricingTab('recruiter');
-            setTimeout(() => performScroll('pricingSection'), 80);
-          }),
-          onPostRequirement: () => leaveSitePage(() => {
-            if (currentUser && userRole === 'recruiter') {
+      <Suspense fallback={ViewLoadingFallback}>
+        <SitePageView
+          slug={sitePageSlug}
+          freelancersEnabled={freelancersEnabled}
+          currentUser={currentUser}
+          navActions={{
+            goHome: () => leaveSitePage(),
+            goSection: (id) => leaveSitePage(() => scrollTo(id)),
+            signIn: () => leaveSitePage(() => setIsAuthOpen(true)),
+            signUp: () => leaveSitePage(() => setIsRoleChooserOpen(true)),
+            dashboard: () => leaveSitePage(() => {
               setCandidateData(currentUser);
-              setIsEmployerDashboardOpen(true);
+              if (userRole === 'recruiter') setIsEmployerDashboardOpen(true);
+              else setIsProfileHomeOpen(true);
+            }),
+          }}
+          footerActions={{
+            onLogoClick: () => leaveSitePage(),
+            onFindJobs: () => leaveSitePage(() => {
+              if (!freelancersEnabled) setIsJobsSearchOpen(true);
+              else setIsCandidateRegOpen(true);
+            }),
+            onCheckResume: () => leaveSitePage(() => setIsResumeCheckOpen(true)),
+            onCreateProfile: () => leaveSitePage(() => setIsCandidateRegOpen(true)),
+            onPricing: () => leaveSitePage(() => scrollTo('pricingSection')),
+            onCandidatePricing: () => leaveSitePage(() => {
+              setTargetPricingTab(freelancersEnabled ? 'freelancer' : 'candidate');
+              setTimeout(() => performScroll('pricingSection'), 80);
+            }),
+            onRecruiterPricing: () => leaveSitePage(() => {
+              setTargetPricingTab('recruiter');
+              setTimeout(() => performScroll('pricingSection'), 80);
+            }),
+            onPostRequirement: () => leaveSitePage(() => {
+              if (currentUser && userRole === 'recruiter') {
+                setCandidateData(currentUser);
+                setIsEmployerDashboardOpen(true);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              } else {
+                setIsRecruiterRegOpen(true);
+              }
+            }),
+            onFindTalent: () => leaveSitePage(() => {
+              setIsFreelancersViewOpen(true);
               window.scrollTo({ top: 0, behavior: 'smooth' });
-            } else {
-              setIsRecruiterRegOpen(true);
-            }
-          }),
-          onFindTalent: () => leaveSitePage(() => {
-            setIsFreelancersViewOpen(true);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }),
-        }}
-      />
+            }),
+          }}
+        />
+      </Suspense>
     );
   }
 
   // If user clicked "Find Freelancer" / "Find Candidates", open the exact FreelancersView
   if (isFreelancersViewOpen) {
     return (
-      <>
+      <Suspense fallback={ViewLoadingFallback}>
         <FreelancersView
           freelancersEnabled={freelancersEnabled}
           onBack={() => {
@@ -695,27 +804,43 @@ export default function App() {
           }}
           onOpenRoleChooser={() => setIsRoleChooserOpen(true)}
         />
-        <AuthModal
-          isOpen={isAuthOpen}
-          onClose={() => {
-            setIsAuthOpen(false);
-            if (window.location.hash === '#signin' || window.location.hash === '#auth') {
-              history.replaceState(null, '', ' ');
-            }
-          }}
-          onOpenRoleChooser={() => {
-            setIsAuthOpen(false);
-            setIsRoleChooserOpen(true);
-          }}
-          onLoginSuccess={handleLoginSuccess}
-        />
-        <RoleChooserModal
-          isOpen={isRoleChooserOpen}
-          onClose={() => setIsRoleChooserOpen(false)}
-          onChooseCandidate={() => setIsCandidateRegOpen(true)}
-          onChooseRecruiter={() => setIsRecruiterRegOpen(true)}
-        />
-        {freelancersEnabled ? (
+        {isAuthOpen && (
+          <AuthModal
+            isOpen={isAuthOpen}
+            initialResetToken={resetPasswordToken}
+            freelancersEnabled={freelancersEnabled}
+            onResetTokenConsumed={() => {
+              setResetPasswordToken('');
+              try {
+                const u = new URL(window.location.href);
+                u.searchParams.delete('reset_token');
+                window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+              } catch {}
+            }}
+            onClose={() => {
+              setIsAuthOpen(false);
+              setResetPasswordToken('');
+              if (window.location.hash === '#signin' || window.location.hash === '#auth') {
+                history.replaceState(null, '', ' ');
+              }
+            }}
+            onOpenRoleChooser={() => {
+              setIsAuthOpen(false);
+              setIsRoleChooserOpen(true);
+            }}
+            onLoginSuccess={handleLoginSuccess}
+          />
+        )}
+        {isRoleChooserOpen && (
+          <RoleChooserModal
+            isOpen={isRoleChooserOpen}
+            onClose={() => setIsRoleChooserOpen(false)}
+            onChooseCandidate={() => setIsCandidateRegOpen(true)}
+            onChooseRecruiter={() => setIsRecruiterRegOpen(true)}
+            onLoginSuccess={handleLoginSuccess}
+          />
+        )}
+        {isCandidateRegOpen && (freelancersEnabled ? (
           <CandidateRegistration
             isOpen={isCandidateRegOpen}
             onClose={() => setIsCandidateRegOpen(false)}
@@ -767,61 +892,67 @@ export default function App() {
               setIsRecruiterRegOpen(true);
             }}
           />
+        ))}
+        {isRecruiterRegOpen && (
+          <RecruiterRegistration
+            isOpen={isRecruiterRegOpen}
+            onClose={() => setIsRecruiterRegOpen(false)}
+            onComplete={(data: any) => {
+              setCandidateData(data);
+              const u = getCurrentUser() || data;
+              setCurrentUser(u);
+              setUserRole('recruiter');
+              setIsRecruiterRegOpen(false);
+              triggerAuthToast('Employer account created successfully!');
+              if (pendingPlanToUpgrade) {
+                const p = pendingPlanToUpgrade;
+                setPendingPlanToUpgrade(null);
+                setTimeout(() => {
+                  handleUpgradePlan(p);
+                }, 500);
+              } else {
+                setIsEmployerDashboardOpen(true);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            onSwitchToCandidate={() => {
+              setIsRecruiterRegOpen(false);
+              setIsCandidateRegOpen(true);
+            }}
+          />
         )}
-        <RecruiterRegistration
-          isOpen={isRecruiterRegOpen}
-          onClose={() => setIsRecruiterRegOpen(false)}
-          onComplete={(data: any) => {
-            setCandidateData(data);
-            const u = getCurrentUser() || data;
-            setCurrentUser(u);
-            setUserRole('recruiter');
-            setIsRecruiterRegOpen(false);
-            triggerAuthToast('Employer account created successfully!');
-            if (pendingPlanToUpgrade) {
-              const p = pendingPlanToUpgrade;
-              setPendingPlanToUpgrade(null);
-              setTimeout(() => {
-                handleUpgradePlan(p);
-              }, 500);
-            } else {
-              setIsEmployerDashboardOpen(true);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }
-          }}
-          onSwitchToCandidate={() => {
-            setIsRecruiterRegOpen(false);
-            setIsCandidateRegOpen(true);
-          }}
-        />
-        <CandidateDashboard
-          isOpen={isProfileHomeOpen}
-          userData={candidateData || currentUser || {}}
-          onClose={() => setIsProfileHomeOpen(false)}
-          onOpenResumeCheck={() => {
-            setIsProfileHomeOpen(false);
-            setResumeSearchQuery('');
-            setIsResumeCheckOpen(true);
-            window.scrollTo({ top: 0, behavior: 'instant' });
-          }}
-          onOpenAuth={() => {
-            setIsProfileHomeOpen(false);
-            setIsAuthOpen(true);
-          }}
-          onLogout={handleLogout}
-        />
-        <EmployerDashboard
-          isOpen={isEmployerDashboardOpen}
-          userData={candidateData || currentUser || {}}
-          onClose={() => setIsEmployerDashboardOpen(false)}
-          onOpenAuth={() => {
-            setIsEmployerDashboardOpen(false);
-            setIsAuthOpen(true);
-          }}
-          onLogout={handleLogout}
-        />
+        {isProfileHomeOpen && (
+          <CandidateDashboard
+            isOpen={isProfileHomeOpen}
+            userData={candidateData || currentUser || {}}
+            onClose={() => setIsProfileHomeOpen(false)}
+            onOpenResumeCheck={() => {
+              setIsProfileHomeOpen(false);
+              setResumeSearchQuery('');
+              setIsResumeCheckOpen(true);
+              window.scrollTo({ top: 0, behavior: 'instant' });
+            }}
+            onOpenAuth={() => {
+              setIsProfileHomeOpen(false);
+              setIsAuthOpen(true);
+            }}
+            onLogout={handleLogout}
+          />
+        )}
+        {isEmployerDashboardOpen && (
+          <EmployerDashboard
+            isOpen={isEmployerDashboardOpen}
+            userData={candidateData || currentUser || {}}
+            onClose={() => setIsEmployerDashboardOpen(false)}
+            onOpenAuth={() => {
+              setIsEmployerDashboardOpen(false);
+              setIsAuthOpen(true);
+            }}
+            onLogout={handleLogout}
+          />
+        )}
 
-      </>
+      </Suspense>
     );
   }
 
@@ -830,185 +961,214 @@ export default function App() {
     return (
       <>
         <LiveStatsTopBar />
-        <ResumeAnalyzerView
-          currentUser={currentUser}
-          userRole={userRole}
-          onLogout={handleLogout}
-          onOpenProfile={() => setIsProfileHomeOpen(true)}
-          onOpenEmployerDashboard={() => setIsEmployerDashboardOpen(true)}
-          onBack={() => {
-            setIsResumeCheckOpen(false);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onGoToFreelancers={() => {
-            setIsResumeCheckOpen(false);
-            setTimeout(() => {
-              const el = document.getElementById('freelancerSection');
-              if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 100);
-          }}
-          onOpenCandidateReg={() => setIsCandidateRegOpen(true)}
-          onOpenJobsSearch={() => {
-            setIsResumeCheckOpen(false);
-            setIsJobsSearchOpen(true);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onOpenResumeAnalyzer={() => {
-            setIsJobsSearchOpen(false);
-            setIsResumeCheckOpen(true);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onOpenRoleChooser={() => setIsRoleChooserOpen(true)}
-          onOpenAuth={() => setIsAuthOpen(true)}
-          onGoToPricing={() => {
-            setIsResumeCheckOpen(false);
-            window.location.hash = 'pricingSection';
-            setTimeout(() => {
-              performScroll('pricingSection');
-            }, 80);
-          }}
-          onUpgradePlan={handleUpgradePlan}
-        />
-        <AuthModal
-          isOpen={isAuthOpen}
-          onClose={() => {
-            setIsAuthOpen(false);
-            if (window.location.hash === '#signin' || window.location.hash === '#auth') {
-              history.replaceState(null, '', ' ');
-            }
-          }}
-          onOpenRoleChooser={() => {
-            setIsAuthOpen(false);
-            setIsRoleChooserOpen(true);
-          }}
-          onLoginSuccess={handleLoginSuccess}
-        />
-        <RoleChooserModal
-          isOpen={isRoleChooserOpen}
-          onClose={() => setIsRoleChooserOpen(false)}
-          onChooseCandidate={() => setIsCandidateRegOpen(true)}
-          onChooseRecruiter={() => setIsRecruiterRegOpen(true)}
-        />
-        {freelancersEnabled ? (
-          <CandidateRegistration
-            isOpen={isCandidateRegOpen}
-            onClose={() => setIsCandidateRegOpen(false)}
-            onComplete={(data: any) => {
-              setCandidateData(data);
-              const u = getCurrentUser() || data;
-              setCurrentUser(u);
-              setUserRole('candidate');
-              setIsCandidateRegOpen(false);
-              triggerAuthToast('Profile created successfully!');
-              if (pendingPlanToUpgrade) {
-                const p = pendingPlanToUpgrade;
-                setPendingPlanToUpgrade(null);
-                setTimeout(() => {
-                  handleUpgradePlan(p);
-                }, 500);
-              } else {
-                setIsProfileHomeOpen(true);
+        <Suspense fallback={ViewLoadingFallback}>
+          <ResumeAnalyzerView
+            currentUser={currentUser}
+            userRole={userRole}
+            onLogout={handleLogout}
+            onOpenProfile={() => setIsProfileHomeOpen(true)}
+            onOpenEmployerDashboard={() => setIsEmployerDashboardOpen(true)}
+            onBack={() => {
+              setIsResumeCheckOpen(false);
+              if (window.location.pathname.toLowerCase().startsWith('/resume-check')) {
+                window.history.pushState(null, '', '/');
               }
-            }}
-            onSwitchToRecruiter={() => {
-              setIsCandidateRegOpen(false);
-              setIsRecruiterRegOpen(true);
-            }}
-          />
-        ) : (
-          <CandidateJobRegistration
-            isOpen={isCandidateRegOpen}
-            onClose={() => setIsCandidateRegOpen(false)}
-            onComplete={(data: any) => {
-              setCandidateData(data);
-              const u = getCurrentUser() || data;
-              setCurrentUser(u);
-              setUserRole('candidate');
-              setIsCandidateRegOpen(false);
-              triggerAuthToast('Profile created successfully!');
-              if (pendingPlanToUpgrade) {
-                const p = pendingPlanToUpgrade;
-                setPendingPlanToUpgrade(null);
-                setTimeout(() => {
-                  handleUpgradePlan(p);
-                }, 500);
-              } else {
-                setIsProfileHomeOpen(true);
-              }
-            }}
-            onSwitchToRecruiter={() => {
-              setIsCandidateRegOpen(false);
-              setIsRecruiterRegOpen(true);
-            }}
-          />
-        )}
-        <RecruiterRegistration
-          isOpen={isRecruiterRegOpen}
-          onClose={() => setIsRecruiterRegOpen(false)}
-          onComplete={(data: any) => {
-            setCandidateData(data);
-            const u = getCurrentUser() || data;
-            setCurrentUser(u);
-            setUserRole('recruiter');
-            setIsRecruiterRegOpen(false);
-            triggerAuthToast('Employer account created successfully!');
-            if (pendingPlanToUpgrade) {
-              const p = pendingPlanToUpgrade;
-              setPendingPlanToUpgrade(null);
-              setTimeout(() => {
-                handleUpgradePlan(p);
-              }, 500);
-            } else {
-              setIsEmployerDashboardOpen(true);
               window.scrollTo({ top: 0, behavior: 'smooth' });
-            }
-          }}
-          onSwitchToCandidate={() => {
-            setIsRecruiterRegOpen(false);
-            setIsCandidateRegOpen(true);
-          }}
-        />
-        <CandidateDashboard
-          isOpen={isProfileHomeOpen}
-          userData={candidateData || currentUser || {}}
-          onClose={() => setIsProfileHomeOpen(false)}
-          onOpenResumeCheck={() => {
-            setIsProfileHomeOpen(false);
-            setResumeSearchQuery('');
-            setIsResumeCheckOpen(true);
-            window.scrollTo({ top: 0, behavior: 'instant' });
-          }}
-          onOpenAuth={() => {
-            setIsProfileHomeOpen(false);
-            setIsAuthOpen(true);
-          }}
-          onLogout={handleLogout}
-        />
-        <EmployerDashboard
-          isOpen={isEmployerDashboardOpen}
-          userData={candidateData || currentUser || {}}
-          onClose={() => setIsEmployerDashboardOpen(false)}
-          onOpenAuth={() => {
-            setIsEmployerDashboardOpen(false);
-            setIsAuthOpen(true);
-          }}
-          onLogout={handleLogout}
-        />
+            }}
+            onGoToFreelancers={() => {
+              setIsResumeCheckOpen(false);
+              setTimeout(() => {
+                const el = document.getElementById('freelancerSection');
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 100);
+            }}
+            onOpenCandidateReg={() => setIsCandidateRegOpen(true)}
+            onOpenJobsSearch={() => {
+              setIsResumeCheckOpen(false);
+              setIsJobsSearchOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenResumeAnalyzer={() => {
+              setIsJobsSearchOpen(false);
+              setIsResumeCheckOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenRoleChooser={() => setIsRoleChooserOpen(true)}
+            onOpenAuth={() => setIsAuthOpen(true)}
+            onGoToPricing={() => {
+              setIsResumeCheckOpen(false);
+              window.location.hash = 'pricingSection';
+              setTimeout(() => {
+                performScroll('pricingSection');
+              }, 80);
+            }}
+            onUpgradePlan={handleUpgradePlan}
+          />
+          {isAuthOpen && (
+            <AuthModal
+              isOpen={isAuthOpen}
+              initialResetToken={resetPasswordToken}
+              freelancersEnabled={freelancersEnabled}
+              onResetTokenConsumed={() => {
+                setResetPasswordToken('');
+                try {
+                  const u = new URL(window.location.href);
+                  u.searchParams.delete('reset_token');
+                  window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+                } catch {}
+              }}
+              onClose={() => {
+                setIsAuthOpen(false);
+                setResetPasswordToken('');
+                if (window.location.hash === '#signin' || window.location.hash === '#auth') {
+                  history.replaceState(null, '', ' ');
+                }
+              }}
+              onOpenRoleChooser={() => {
+                setIsAuthOpen(false);
+                setIsRoleChooserOpen(true);
+              }}
+              onLoginSuccess={handleLoginSuccess}
+            />
+          )}
+          {isRoleChooserOpen && (
+            <RoleChooserModal
+              isOpen={isRoleChooserOpen}
+              onClose={() => setIsRoleChooserOpen(false)}
+              onChooseCandidate={() => setIsCandidateRegOpen(true)}
+              onChooseRecruiter={() => setIsRecruiterRegOpen(true)}
+              onLoginSuccess={handleLoginSuccess}
+            />
+          )}
+          {isCandidateRegOpen && (freelancersEnabled ? (
+            <CandidateRegistration
+              isOpen={isCandidateRegOpen}
+              onClose={() => setIsCandidateRegOpen(false)}
+              onComplete={(data: any) => {
+                setCandidateData(data);
+                const u = getCurrentUser() || data;
+                setCurrentUser(u);
+                setUserRole('candidate');
+                setIsCandidateRegOpen(false);
+                triggerAuthToast('Profile created successfully!');
+                if (pendingPlanToUpgrade) {
+                  const p = pendingPlanToUpgrade;
+                  setPendingPlanToUpgrade(null);
+                  setTimeout(() => {
+                    handleUpgradePlan(p);
+                  }, 500);
+                } else {
+                  setIsProfileHomeOpen(true);
+                }
+              }}
+              onSwitchToRecruiter={() => {
+                setIsCandidateRegOpen(false);
+                setIsRecruiterRegOpen(true);
+              }}
+            />
+          ) : (
+            <CandidateJobRegistration
+              isOpen={isCandidateRegOpen}
+              onClose={() => setIsCandidateRegOpen(false)}
+              onComplete={(data: any) => {
+                setCandidateData(data);
+                const u = getCurrentUser() || data;
+                setCurrentUser(u);
+                setUserRole('candidate');
+                setIsCandidateRegOpen(false);
+                triggerAuthToast('Profile created successfully!');
+                if (pendingPlanToUpgrade) {
+                  const p = pendingPlanToUpgrade;
+                  setPendingPlanToUpgrade(null);
+                  setTimeout(() => {
+                    handleUpgradePlan(p);
+                  }, 500);
+                } else {
+                  setIsProfileHomeOpen(true);
+                }
+              }}
+              onSwitchToRecruiter={() => {
+                setIsCandidateRegOpen(false);
+                setIsRecruiterRegOpen(true);
+              }}
+            />
+          ))}
+          {isRecruiterRegOpen && (
+            <RecruiterRegistration
+              isOpen={isRecruiterRegOpen}
+              onClose={() => setIsRecruiterRegOpen(false)}
+              onComplete={(data: any) => {
+                setCandidateData(data);
+                const u = getCurrentUser() || data;
+                setCurrentUser(u);
+                setUserRole('recruiter');
+                setIsRecruiterRegOpen(false);
+                triggerAuthToast('Employer account created successfully!');
+                if (pendingPlanToUpgrade) {
+                  const p = pendingPlanToUpgrade;
+                  setPendingPlanToUpgrade(null);
+                  setTimeout(() => {
+                    handleUpgradePlan(p);
+                  }, 500);
+                } else {
+                  setIsEmployerDashboardOpen(true);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
+              onSwitchToCandidate={() => {
+                setIsRecruiterRegOpen(false);
+                setIsCandidateRegOpen(true);
+              }}
+            />
+          )}
+          {isProfileHomeOpen && (
+            <CandidateDashboard
+              isOpen={isProfileHomeOpen}
+              userData={candidateData || currentUser || {}}
+              onClose={() => setIsProfileHomeOpen(false)}
+              onOpenResumeCheck={() => {
+                setIsProfileHomeOpen(false);
+                setResumeSearchQuery('');
+                setIsResumeCheckOpen(true);
+                window.scrollTo({ top: 0, behavior: 'instant' });
+              }}
+              onOpenAuth={() => {
+                setIsProfileHomeOpen(false);
+                setIsAuthOpen(true);
+              }}
+              onLogout={handleLogout}
+            />
+          )}
+          {isEmployerDashboardOpen && (
+            <EmployerDashboard
+              isOpen={isEmployerDashboardOpen}
+              userData={candidateData || currentUser || {}}
+              onClose={() => setIsEmployerDashboardOpen(false)}
+              onOpenAuth={() => {
+                setIsEmployerDashboardOpen(false);
+                setIsAuthOpen(true);
+              }}
+              onLogout={handleLogout}
+            />
+          )}
 
-        {/* PLAN UPGRADE SUCCESS MODAL */}
-        {planChoiceModalEl}
-        {pendingPaidBannerEl}
-        <UpgradeSuccessModal
-          isOpen={!!upgradeSuccessModal}
-          planName={upgradeSuccessModal?.planName || 'LucoHire Plan'}
-          paymentId={upgradeSuccessModal?.paymentId}
-          expiresAt={upgradeSuccessModal?.expiresAt}
-          initialAutoRenew={upgradeSuccessModal?.autoRenew ?? true}
-          userEmail={upgradeSuccessModal?.userEmail || currentUser?.email}
-          onClose={() => setUpgradeSuccessModal(null)}
-          continueLabel="Continue to Report →"
-          onContinue={() => setUpgradeSuccessModal(null)}
-        />
+          {/* PLAN UPGRADE SUCCESS MODAL */}
+          {planChoiceModalEl}
+          {pendingPaidBannerEl}
+          {!!upgradeSuccessModal && (
+            <UpgradeSuccessModal
+              isOpen={!!upgradeSuccessModal}
+              planName={upgradeSuccessModal?.planName || 'LucoHire Plan'}
+              paymentId={upgradeSuccessModal?.paymentId}
+              expiresAt={upgradeSuccessModal?.expiresAt}
+              initialAutoRenew={upgradeSuccessModal?.autoRenew ?? true}
+              userEmail={upgradeSuccessModal?.userEmail || currentUser?.email}
+              onClose={() => setUpgradeSuccessModal(null)}
+              continueLabel="Continue to Report →"
+              onContinue={() => setUpgradeSuccessModal(null)}
+            />
+          )}
+        </Suspense>
       </>
     );
   }
@@ -1041,22 +1201,19 @@ export default function App() {
                 </svg>
               )}
             </button>
-            <div
-              className="logo"
+            <LucoBrand
+              size="md"
               onClick={() => {
                 setIsResumeCheckOpen(false);
+                setIsJobsSearchOpen(false);
+                setInitialJobId('');
+                setJobCollection(null);
+                if (window.location.pathname.toLowerCase().startsWith('/jobs')) {
+                  window.history.pushState(null, '', '/');
+                }
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}
-            >
-              <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #E5E7EB', flexShrink: 0 }}>
-                <LucoLogo size={20} />
-              </div>
-              <div>
-                <span className="luco">Luco</span>
-                <span className="hire">Hire</span>
-              </div>
-            </div>
+            />
           </div>
 
           <nav className="header-desktop-nav">
@@ -1092,159 +1249,159 @@ export default function App() {
                   </span>
                 )}
                 <div style={{ position: 'relative' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    background: '#F5F3FF',
-                    border: '1.5px solid #DDD6FE',
-                    padding: '6px 14px 6px 8px',
-                    borderRadius: '24px',
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    transition: 'all 0.15s ease'
-                  }}
-                  title="My Account"
-                >
-                  <div style={{
-                    width: '26px',
-                    height: '26px',
-                    borderRadius: '50%',
-                    background: 'linear-gradient(135deg, #1B4FE0, #5B21D6)',
-                    color: '#fff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontWeight: 700,
-                    fontSize: '12px'
-                  }}>
-                    {(currentUser.name || 'U')[0].toUpperCase()}
-                  </div>
-                  <span style={{ fontSize: '13.5px', fontWeight: 600, color: '#181B24' }}>
-                    {currentUser.name?.split(' ')[0] || 'Account'}
-                  </span>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6B7280" strokeWidth="2.5">
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                </button>
-
-                {isUserMenuOpen && (
-                  <>
-                    <div
-                      style={{ position: 'fixed', inset: 0, zIndex: 998 }}
-                      onClick={() => setIsUserMenuOpen(false)}
-                    />
+                  <button
+                    type="button"
+                    onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      background: '#F5F3FF',
+                      border: '1.5px solid #DDD6FE',
+                      padding: '6px 14px 6px 8px',
+                      borderRadius: '24px',
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                      transition: 'all 0.15s ease'
+                    }}
+                    title="My Account"
+                  >
                     <div style={{
-                      position: 'absolute',
-                      right: 0,
-                      top: 'calc(100% + 8px)',
-                      background: '#FFFFFF',
-                      borderRadius: '12px',
-                      boxShadow: '0 12px 30px rgba(0,0,0,0.15), 0 2px 8px rgba(0,0,0,0.06)',
-                      border: '1px solid #E5E7EB',
-                      width: '230px',
-                      zIndex: 999,
-                      padding: '8px'
+                      width: '26px',
+                      height: '26px',
+                      borderRadius: '50%',
+                      background: 'linear-gradient(135deg, #1B4FE0, #5B21D6)',
+                      color: '#fff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 700,
+                      fontSize: '12px'
                     }}>
-                      <div style={{ padding: '8px 10px', borderBottom: '1px solid #F3F4F6', marginBottom: '4px' }}>
-                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {currentUser.name}
-                        </div>
-                        <div style={{ fontSize: '11.5px', color: '#6B7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {currentUser.email}
-                        </div>
-                        <span style={{
-                          display: 'inline-block',
-                          marginTop: '4px',
-                          fontSize: '10.5px',
-                          fontWeight: 700,
-                          textTransform: 'uppercase',
-                          letterSpacing: '0.04em',
-                          background: userRole === 'recruiter' ? '#FEF3C7' : '#EDE9FE',
-                          color: userRole === 'recruiter' ? '#92400E' : '#5B21D6',
-                          padding: '2px 7px',
-                          borderRadius: '4px'
-                        }}>
-                          {userRole === 'recruiter' ? 'Recruiter' : (freelancersEnabled ? 'Freelancer' : 'Candidate')}
-                        </span>
-                      </div>
+                      {(currentUser.name || 'U')[0].toUpperCase()}
+                    </div>
+                    <span style={{ fontSize: '13.5px', fontWeight: 600, color: '#181B24' }}>
+                      {currentUser.name?.split(' ')[0] || 'Account'}
+                    </span>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6B7280" strokeWidth="2.5">
+                      <polyline points="6 9 12 15 18 9" />
+                    </svg>
+                  </button>
 
-                      {creditBalance && (creditBalance.hasPlan || (creditBalance.credits_total ?? 0) > 0) && (
-                        <div style={{ padding: '6px 10px', background: '#F8FAFC', borderRadius: '8px', margin: '4px 0 6px', border: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <span style={{ fontSize: '11.5px', color: '#64748B', fontWeight: 600 }}>Attempts left:</span>
-                          <span style={{ fontSize: '12px', fontWeight: 800, color: (creditBalance?.credits_remaining ?? 0) > 0 ? '#4F46E5' : '#DC2626' }}>
-                            {creditBalance.credits_remaining} / {creditBalance.credits_total}
+                  {isUserMenuOpen && (
+                    <>
+                      <div
+                        style={{ position: 'fixed', inset: 0, zIndex: 998 }}
+                        onClick={() => setIsUserMenuOpen(false)}
+                      />
+                      <div style={{
+                        position: 'absolute',
+                        right: 0,
+                        top: 'calc(100% + 8px)',
+                        background: '#FFFFFF',
+                        borderRadius: '12px',
+                        boxShadow: '0 12px 30px rgba(0,0,0,0.15), 0 2px 8px rgba(0,0,0,0.06)',
+                        border: '1px solid #E5E7EB',
+                        width: '230px',
+                        zIndex: 999,
+                        padding: '8px'
+                      }}>
+                        <div style={{ padding: '8px 10px', borderBottom: '1px solid #F3F4F6', marginBottom: '4px' }}>
+                          <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {currentUser.name}
+                          </div>
+                          <div style={{ fontSize: '11.5px', color: '#6B7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {currentUser.email}
+                          </div>
+                          <span style={{
+                            display: 'inline-block',
+                            marginTop: '4px',
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.04em',
+                            background: userRole === 'recruiter' ? '#FEF3C7' : '#EDE9FE',
+                            color: userRole === 'recruiter' ? '#92400E' : '#5B21D6',
+                            padding: '2px 7px',
+                            borderRadius: '4px'
+                          }}>
+                            {userRole === 'recruiter' ? 'Recruiter' : (freelancersEnabled ? 'Freelancer' : 'Candidate')}
                           </span>
                         </div>
-                      )}
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsUserMenuOpen(false);
-                          if (userRole === 'recruiter') {
-                            setCandidateData(currentUser);
-                            setIsEmployerDashboardOpen(true);
-                          } else {
-                            setCandidateData(currentUser);
-                            setIsProfileHomeOpen(true);
-                          }
-                        }}
-                        style={{
-                          width: '100%',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '9px 10px',
-                          border: 'none',
-                          background: 'transparent',
-                          borderRadius: '8px',
-                          fontSize: '13px',
-                          fontWeight: 600,
-                          color: '#374151',
-                          cursor: 'pointer',
-                          textAlign: 'left'
-                        }}
-                        onMouseEnter={(e) => (e.currentTarget.style.background = '#F3F4F6')}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                      >
-                        <span>📊</span> Open Dashboard
-                      </button>
+                        {creditBalance && (creditBalance.hasPlan || (creditBalance.credits_total ?? 0) > 0) && (
+                          <div style={{ padding: '6px 10px', background: '#F8FAFC', borderRadius: '8px', margin: '4px 0 6px', border: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <span style={{ fontSize: '11.5px', color: '#64748B', fontWeight: 600 }}>Attempts left:</span>
+                            <span style={{ fontSize: '12px', fontWeight: 800, color: (creditBalance?.credits_remaining ?? 0) > 0 ? '#4F46E5' : '#DC2626' }}>
+                              {creditBalance.credits_remaining} / {creditBalance.credits_total}
+                            </span>
+                          </div>
+                        )}
 
-                      <div style={{ height: '1px', background: '#F3F4F6', margin: '4px 0' }} />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsUserMenuOpen(false);
+                            if (userRole === 'recruiter') {
+                              setCandidateData(currentUser);
+                              setIsEmployerDashboardOpen(true);
+                            } else {
+                              setCandidateData(currentUser);
+                              setIsProfileHomeOpen(true);
+                            }
+                          }}
+                          style={{
+                            width: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            padding: '9px 10px',
+                            border: 'none',
+                            background: 'transparent',
+                            borderRadius: '8px',
+                            fontSize: '13px',
+                            fontWeight: 600,
+                            color: '#374151',
+                            cursor: 'pointer',
+                            textAlign: 'left'
+                          }}
+                          onMouseEnter={(e) => (e.currentTarget.style.background = '#F3F4F6')}
+                          onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                        >
+                          <span>📊</span> Open Dashboard
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={handleLogout}
-                        style={{
-                          width: '100%',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '9px 10px',
-                          border: 'none',
-                          background: 'transparent',
-                          borderRadius: '8px',
-                          fontSize: '13px',
-                          fontWeight: 600,
-                          color: '#DC2626',
-                          cursor: 'pointer',
-                          textAlign: 'left'
-                        }}
-                        onMouseEnter={(e) => (e.currentTarget.style.background = '#FEE2E2')}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                      >
-                        <span>🚪</span> Sign Out
-                      </button>
-                    </div>
-                  </>
-                )}
+                        <div style={{ height: '1px', background: '#F3F4F6', margin: '4px 0' }} />
+
+                        <button
+                          type="button"
+                          onClick={handleLogout}
+                          style={{
+                            width: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            padding: '9px 10px',
+                            border: 'none',
+                            background: 'transparent',
+                            borderRadius: '8px',
+                            fontSize: '13px',
+                            fontWeight: 600,
+                            color: '#DC2626',
+                            cursor: 'pointer',
+                            textAlign: 'left'
+                          }}
+                          onMouseEnter={(e) => (e.currentTarget.style.background = '#FEE2E2')}
+                          onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                        >
+                          <span>🚪</span> Sign Out
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
-          ) : (
+            ) : (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <button
                   type="button"
@@ -1307,33 +1464,26 @@ export default function App() {
       </header>
 
       {/* MOBILE NAVIGATION DRAWER */}
+      {isMobileMenuOpen && (
       <div
-        className={`mobile-drawer-overlay ${isMobileMenuOpen ? 'open' : ''}`}
+        className="mobile-drawer-overlay open"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Navigation menu"
         onClick={() => setIsMobileMenuOpen(false)}
-        aria-hidden={!isMobileMenuOpen}
       >
         <div
           className="mobile-drawer"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Drawer Header */}
           <div className="mobile-drawer-header">
-            <div
-              className="logo"
+            <LucoBrand
+              size="md"
               onClick={() => {
                 setIsMobileMenuOpen(false);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}
-            >
-              <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #E5E7EB', flexShrink: 0 }}>
-                <LucoLogo size={20} />
-              </div>
-              <div>
-                <span className="luco" style={{ fontWeight: 800, fontSize: '18px', color: 'var(--ink)' }}>Luco</span>
-                <span className="hire" style={{ fontWeight: 800, fontSize: '18px', color: 'var(--violet-700)' }}>Hire</span>
-              </div>
-            </div>
+            />
 
             <button
               className="mobile-drawer-close"
@@ -1653,49 +1803,205 @@ export default function App() {
           </div>
         </div>
       </div>
+      )}
 
-      {/* MAIN CONTENT AREA: JOBS SEARCH OR LANDING PAGE */}
-      {isJobsSearchOpen ? (
-        <ResumeCheckView
-          initialSearch={jobsSearchQuery}
-          currentUser={currentUser}
-          userRole={userRole}
-          onUpgradePlan={handleUpgradePlan}
-          onLogout={handleLogout}
-          onOpenProfile={() => setIsProfileHomeOpen(true)}
-          onOpenEmployerDashboard={() => setIsEmployerDashboardOpen(true)}
-          onBack={() => {
-            setIsJobsSearchOpen(false);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onGoToFreelancers={() => {
-            setIsJobsSearchOpen(false);
-            setTimeout(() => {
-              const el = document.getElementById('freelancerSection');
-              if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 100);
-          }}
-          onOpenCandidateReg={() => setIsCandidateRegOpen(true)}
-          onOpenJobsSearch={() => {
-            setIsResumeCheckOpen(false);
-            setIsJobsSearchOpen(true);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onOpenResumeAnalyzer={() => {
-            setIsJobsSearchOpen(false);
-            setIsResumeCheckOpen(true);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onOpenRoleChooser={() => setIsRoleChooserOpen(true)}
-          onOpenAuth={() => setIsAuthOpen(true)}
-          onGoToPricing={() => {
-            setIsJobsSearchOpen(false);
-            window.location.hash = 'pricingSection';
-            setTimeout(() => {
-              performScroll('pricingSection');
-            }, 80);
-          }}
-        />
+      {/* MAIN CONTENT AREA: CONTENT GUIDES, JOB COLLECTION, JOB DETAIL PAGE, JOBS SEARCH OR LANDING PAGE */}
+      <main id="main-content">
+      {contentRoute ? (
+        <ContentGuidePage
+            pageType={contentRoute.pageType}
+            slug={contentRoute.slug}
+            onNavigate={(targetPath) => {
+              const parsedContent = parseContentRouteFromPath(targetPath);
+              if (parsedContent) {
+                setContentRoute(parsedContent);
+                window.history.pushState(null, '', targetPath);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                return;
+              }
+              const parsedJobs = parseJobsRouteFromPath(targetPath);
+              if (parsedJobs.isJobsRoute) {
+                setContentRoute(null);
+                setJobCollection(parsedJobs.collection);
+                setInitialJobId(parsedJobs.jobIdOrSlug);
+                setIsJobsSearchOpen(true);
+                window.history.pushState(null, '', targetPath);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                return;
+              }
+              setContentRoute(null);
+              window.history.pushState(null, '', targetPath || '/');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onBackHome={() => {
+              setContentRoute(null);
+              window.history.pushState(null, '', '/');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenResumeCheck={() => {
+              setContentRoute(null);
+              setIsResumeCheckOpen(true);
+              window.history.pushState(null, '', '/resume-check');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+      ) : isJobsSearchOpen && jobCollection ? (
+        <Suspense fallback={ViewLoadingFallback}>
+          <JobCollectionPage
+            collectionType={jobCollection.type}
+            collectionSlug={jobCollection.slug}
+            cleanPath={jobCollection.cleanPath}
+            citySlug={jobCollection.citySlug}
+            onBackHome={() => {
+              setIsJobsSearchOpen(false);
+              setJobCollection(null);
+              setInitialJobId('');
+              if (parseJobsRouteFromPath(window.location.pathname).isJobsRoute) {
+                window.history.pushState(null, '', '/');
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onBackToJobs={() => {
+              setJobCollection(null);
+              setInitialJobId('');
+              setIsJobsSearchOpen(true);
+              if (parseJobsRouteFromPath(window.location.pathname).isJobsRoute) {
+                window.history.pushState(null, '', '/jobs');
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenResumeCheck={() => {
+              setIsJobsSearchOpen(false);
+              setJobCollection(null);
+              setInitialJobId('');
+              setIsResumeCheckOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSelectJob={(slug) => {
+              setJobCollection(null);
+              setInitialJobId(slug);
+              window.history.pushState(null, '', `/jobs/${encodeURIComponent(slug)}`);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSelectCollection={(t, sl, cPath) => {
+              const targetUrl = cPath || (t === 'company' ? `/company-${encodeURIComponent(sl)}-jobs` : `/jobs/${t}/${encodeURIComponent(sl)}`);
+              setJobCollection({ type: t, slug: sl, cleanPath: cPath || (t === 'company' ? `/company-${sl}-jobs` : undefined) });
+              setInitialJobId('');
+              window.history.pushState(null, '', targetUrl);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </Suspense>
+      ) : isJobsSearchOpen && initialJobId ? (
+        <Suspense fallback={ViewLoadingFallback}>
+          <JobDetailPage
+            jobIdOrSlug={initialJobId}
+            currentUser={currentUser}
+            userRole={userRole}
+            onBackToJobs={() => {
+              setInitialJobId('');
+              setIsJobsSearchOpen(true);
+              if (window.location.pathname.toLowerCase().startsWith('/jobs/')) {
+                window.history.pushState(null, '', '/jobs');
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onBackHome={() => {
+              setIsJobsSearchOpen(false);
+              setInitialJobId('');
+              if (parseJobsRouteFromPath(window.location.pathname).isJobsRoute) {
+                window.history.pushState(null, '', '/');
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenAuth={() => setIsAuthOpen(true)}
+            onOpenRoleChooser={() => setIsRoleChooserOpen(true)}
+            onOpenResumeCheck={() => {
+              setIsJobsSearchOpen(false);
+              setInitialJobId('');
+              setIsResumeCheckOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onGoToPricing={() => {
+              setIsJobsSearchOpen(false);
+              setInitialJobId('');
+              window.location.hash = 'pricingSection';
+              setTimeout(() => {
+                performScroll('pricingSection');
+              }, 80);
+            }}
+            onSelectJob={(slug) => {
+              setInitialJobId(slug);
+              window.history.pushState(null, '', `/jobs/${encodeURIComponent(slug)}`);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenCleanPath={(targetPath) => {
+              const parsed = parseJobsRouteFromPath(targetPath);
+              if (parsed.collection) {
+                setJobCollection(parsed.collection);
+                setInitialJobId('');
+              }
+              setIsJobsSearchOpen(true);
+              window.history.pushState(null, '', targetPath);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </Suspense>
+      ) : isJobsSearchOpen ? (
+        <Suspense fallback={ViewLoadingFallback}>
+          <ResumeCheckView
+            initialSearch={jobsSearchQuery}
+            initialJobId={initialJobId}
+            currentUser={currentUser}
+            userRole={userRole}
+            onUpgradePlan={handleUpgradePlan}
+            onLogout={handleLogout}
+            onOpenProfile={() => setIsProfileHomeOpen(true)}
+            onOpenEmployerDashboard={() => setIsEmployerDashboardOpen(true)}
+            onBack={() => {
+              setIsJobsSearchOpen(false);
+              setInitialJobId('');
+              if (window.location.pathname.toLowerCase().startsWith('/jobs')) {
+                window.history.pushState(null, '', '/');
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onGoToFreelancers={() => {
+              setIsJobsSearchOpen(false);
+              setTimeout(() => {
+                const el = document.getElementById('freelancerSection');
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 100);
+            }}
+            onOpenCandidateReg={() => setIsCandidateRegOpen(true)}
+            onOpenJobsSearch={() => {
+              setIsResumeCheckOpen(false);
+              setIsJobsSearchOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenResumeAnalyzer={() => {
+              setIsJobsSearchOpen(false);
+              setIsResumeCheckOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenRoleChooser={() => setIsRoleChooserOpen(true)}
+            onOpenAuth={() => setIsAuthOpen(true)}
+            onOpenJobDetail={(slug: string) => {
+              setJobCollection(null);
+              setInitialJobId(slug);
+              setIsJobsSearchOpen(true);
+              window.history.pushState(null, '', `/jobs/${encodeURIComponent(slug)}`);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onGoToPricing={() => {
+              setIsJobsSearchOpen(false);
+              window.location.hash = 'pricingSection';
+              setTimeout(() => {
+                performScroll('pricingSection');
+              }, 80);
+            }}
+          />
+        </Suspense>
       ) : (
         <LandingPage
           freelancersEnabled={freelancersEnabled}
@@ -1706,7 +2012,12 @@ export default function App() {
           onOpenJobsSearch={(q?: any) => {
             const query = typeof q === 'string' ? q : '';
             setJobsSearchQuery(query);
+            setInitialJobId('');
+            setJobCollection(null);
             setIsJobsSearchOpen(true);
+            if (!window.location.pathname.toLowerCase().startsWith('/jobs')) {
+              window.history.pushState(null, '', '/jobs');
+            }
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onOpenRoleChooser={() => setIsRoleChooserOpen(true)}
@@ -1719,25 +2030,30 @@ export default function App() {
           targetPricingTab={targetPricingTab}
         />
       )}
+      </main>
 
       {/* PLAN UPGRADE SUCCESS MODAL */}
       {planChoiceModalEl}
       {pendingPaidBannerEl}
-      <UpgradeSuccessModal
-        isOpen={!!upgradeSuccessModal}
-        planName={upgradeSuccessModal?.planName || 'LucoHire Plan'}
-        paymentId={upgradeSuccessModal?.paymentId}
-        expiresAt={upgradeSuccessModal?.expiresAt}
-        initialAutoRenew={upgradeSuccessModal?.autoRenew ?? true}
-        userEmail={upgradeSuccessModal?.userEmail || currentUser?.email}
-        onClose={() => setUpgradeSuccessModal(null)}
-        continueLabel="Go to Resume Check →"
-        onContinue={() => {
-          setUpgradeSuccessModal(null);
-          setIsResumeCheckOpen(true);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-      />
+      {!!upgradeSuccessModal && (
+        <Suspense fallback={null}>
+          <UpgradeSuccessModal
+            isOpen={!!upgradeSuccessModal}
+            planName={upgradeSuccessModal?.planName || 'LucoHire Plan'}
+            paymentId={upgradeSuccessModal?.paymentId}
+            expiresAt={upgradeSuccessModal?.expiresAt}
+            initialAutoRenew={upgradeSuccessModal?.autoRenew ?? true}
+            userEmail={upgradeSuccessModal?.userEmail || currentUser?.email}
+            onClose={() => setUpgradeSuccessModal(null)}
+            continueLabel="Go to Resume Check →"
+            onContinue={() => {
+              setUpgradeSuccessModal(null);
+              setIsResumeCheckOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* USES FINISHED / CREDITS EXHAUSTED MODAL */}
       {isUsesFinishedModalOpen && (
@@ -1869,105 +2185,131 @@ export default function App() {
         }}
       />
 
-      {/* AUTH & REGISTRATION MODALS (Linked to account & user actions) */}
-      <AuthModal
-        isOpen={isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
-        onOpenRoleChooser={() => setIsRoleChooserOpen(true)}
-        onLoginSuccess={handleLoginSuccess}
-      />
+      {/* AUTH & REGISTRATION MODALS (Lazy loaded only when opened) */}
+      <Suspense fallback={null}>
+        {isAuthOpen && (
+          <AuthModal
+            isOpen={isAuthOpen}
+            initialResetToken={resetPasswordToken}
+            freelancersEnabled={freelancersEnabled}
+            onResetTokenConsumed={() => {
+              setResetPasswordToken('');
+              try {
+                const u = new URL(window.location.href);
+                u.searchParams.delete('reset_token');
+                window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+              } catch {}
+            }}
+            onClose={() => {
+              setIsAuthOpen(false);
+              setResetPasswordToken('');
+            }}
+            onOpenRoleChooser={() => setIsRoleChooserOpen(true)}
+            onLoginSuccess={handleLoginSuccess}
+          />
+        )}
 
-      <RoleChooserModal
-        isOpen={isRoleChooserOpen}
-        onClose={() => setIsRoleChooserOpen(false)}
-        onChooseCandidate={() => setIsCandidateRegOpen(true)}
-        onChooseRecruiter={() => setIsRecruiterRegOpen(true)}
-      />
+        {isRoleChooserOpen && (
+          <RoleChooserModal
+            isOpen={isRoleChooserOpen}
+            onClose={() => setIsRoleChooserOpen(false)}
+            onChooseCandidate={() => setIsCandidateRegOpen(true)}
+            onChooseRecruiter={() => setIsRecruiterRegOpen(true)}
+            onLoginSuccess={handleLoginSuccess}
+          />
+        )}
 
-      {freelancersEnabled ? (
-        <CandidateRegistration
-          isOpen={isCandidateRegOpen}
-          onClose={() => setIsCandidateRegOpen(false)}
-          onComplete={(data: any) => {
-            setCandidateData(data);
-            const u = getCurrentUser() || data;
-            setCurrentUser(u);
-            setUserRole('candidate');
-            setIsCandidateRegOpen(false);
-            setIsProfileHomeOpen(true);
-            triggerAuthToast('Profile created successfully!');
-          }}
-          onSwitchToRecruiter={() => {
-            setIsCandidateRegOpen(false);
-            setIsRecruiterRegOpen(true);
-          }}
-        />
-      ) : (
-        <CandidateJobRegistration
-          isOpen={isCandidateRegOpen}
-          onClose={() => setIsCandidateRegOpen(false)}
-          onComplete={(data: any) => {
-            setCandidateData(data);
-            const u = getCurrentUser() || data;
-            setCurrentUser(u);
-            setUserRole('candidate');
-            setIsCandidateRegOpen(false);
-            setIsProfileHomeOpen(true);
-            triggerAuthToast('Profile created successfully!');
-          }}
-          onSwitchToRecruiter={() => {
-            setIsCandidateRegOpen(false);
-            setIsRecruiterRegOpen(true);
-          }}
-        />
-      )}
+        {isCandidateRegOpen && (freelancersEnabled ? (
+          <CandidateRegistration
+            isOpen={isCandidateRegOpen}
+            onClose={() => setIsCandidateRegOpen(false)}
+            onComplete={(data: any) => {
+              setCandidateData(data);
+              const u = getCurrentUser() || data;
+              setCurrentUser(u);
+              setUserRole('candidate');
+              setIsCandidateRegOpen(false);
+              setIsProfileHomeOpen(true);
+              triggerAuthToast('Profile created successfully!');
+            }}
+            onSwitchToRecruiter={() => {
+              setIsCandidateRegOpen(false);
+              setIsRecruiterRegOpen(true);
+            }}
+          />
+        ) : (
+          <CandidateJobRegistration
+            isOpen={isCandidateRegOpen}
+            onClose={() => setIsCandidateRegOpen(false)}
+            onComplete={(data: any) => {
+              setCandidateData(data);
+              const u = getCurrentUser() || data;
+              setCurrentUser(u);
+              setUserRole('candidate');
+              setIsCandidateRegOpen(false);
+              setIsProfileHomeOpen(true);
+              triggerAuthToast('Profile created successfully!');
+            }}
+            onSwitchToRecruiter={() => {
+              setIsCandidateRegOpen(false);
+              setIsRecruiterRegOpen(true);
+            }}
+          />
+        ))}
 
-      <RecruiterRegistration
-        isOpen={isRecruiterRegOpen}
-        onClose={() => setIsRecruiterRegOpen(false)}
-        onComplete={(data: any) => {
-          setCandidateData(data);
-          const u = getCurrentUser() || data;
-          setCurrentUser(u);
-          setUserRole('recruiter');
-          setIsRecruiterRegOpen(false);
-          setIsEmployerDashboardOpen(true);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-          triggerAuthToast('Employer account created successfully!');
-        }}
-        onSwitchToCandidate={() => {
-          setIsRecruiterRegOpen(false);
-          setIsCandidateRegOpen(true);
-        }}
-      />
+        {isRecruiterRegOpen && (
+          <RecruiterRegistration
+            isOpen={isRecruiterRegOpen}
+            onClose={() => setIsRecruiterRegOpen(false)}
+            onComplete={(data: any) => {
+              setCandidateData(data);
+              const u = getCurrentUser() || data;
+              setCurrentUser(u);
+              setUserRole('recruiter');
+              setIsRecruiterRegOpen(false);
+              setIsEmployerDashboardOpen(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              triggerAuthToast('Employer account created successfully!');
+            }}
+            onSwitchToCandidate={() => {
+              setIsRecruiterRegOpen(false);
+              setIsCandidateRegOpen(true);
+            }}
+          />
+        )}
 
-      <CandidateDashboard
-        isOpen={isProfileHomeOpen}
-        userData={candidateData || currentUser || {}}
-        onClose={() => setIsProfileHomeOpen(false)}
-        onOpenResumeCheck={() => {
-          setIsProfileHomeOpen(false);
-          setResumeSearchQuery('');
-          setIsResumeCheckOpen(true);
-          window.scrollTo({ top: 0, behavior: 'instant' });
-        }}
-        onOpenAuth={() => {
-          setIsProfileHomeOpen(false);
-          setIsAuthOpen(true);
-        }}
-        onLogout={handleLogout}
-      />
+        {isProfileHomeOpen && (
+          <CandidateDashboard
+            isOpen={isProfileHomeOpen}
+            userData={candidateData || currentUser || {}}
+            onClose={() => setIsProfileHomeOpen(false)}
+            onOpenResumeCheck={() => {
+              setIsProfileHomeOpen(false);
+              setResumeSearchQuery('');
+              setIsResumeCheckOpen(true);
+              window.scrollTo({ top: 0, behavior: 'instant' });
+            }}
+            onOpenAuth={() => {
+              setIsProfileHomeOpen(false);
+              setIsAuthOpen(true);
+            }}
+            onLogout={handleLogout}
+          />
+        )}
 
-      <EmployerDashboard
-        isOpen={isEmployerDashboardOpen}
-        userData={candidateData || currentUser || {}}
-        onClose={() => setIsEmployerDashboardOpen(false)}
-        onOpenAuth={() => {
-          setIsEmployerDashboardOpen(false);
-          setIsAuthOpen(true);
-        }}
-        onLogout={handleLogout}
-      />
+        {isEmployerDashboardOpen && (
+          <EmployerDashboard
+            isOpen={isEmployerDashboardOpen}
+            userData={candidateData || currentUser || {}}
+            onClose={() => setIsEmployerDashboardOpen(false)}
+            onOpenAuth={() => {
+              setIsEmployerDashboardOpen(false);
+              setIsAuthOpen(true);
+            }}
+            onLogout={handleLogout}
+          />
+        )}
+      </Suspense>
 
       {/* Global Auth Status Toast Notification */}
       {authToast && (

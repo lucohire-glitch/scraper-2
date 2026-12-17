@@ -1,5 +1,12 @@
 import * as cheerio from 'cheerio';
 import { ComplianceService } from './complianceService.js';
+import {
+  lookupNseCompany,
+  stripLegalSuffixes,
+  isAutoGuessedDeadLegalDomain,
+  resolveOfficialWebsiteViaWikidata,
+  probeLiveDomainCandidates,
+} from './nseDirectory.js';
 
 export const DiscoveryService = {
   // Known 3rd party aggregators to strictly block from being scanned as direct companies
@@ -53,12 +60,13 @@ export const DiscoveryService = {
    * If only website is provided (e.g. accenture.com), extracts company name.
    * If only name is provided (e.g. Accenture), deduces domain and website.
    */
-  normalizeCompanyInput({ name = '', website = '', email = '', contactEmail = '', careerUrl = '' } = {}) {
+  normalizeCompanyInput({ name = '', website = '', email = '', contactEmail = '', careerUrl = '', symbol = '' } = {}) {
     let cleanName = (name || '').trim();
     let cleanWebsite = (website || '').trim();
     let cleanEmail = (email || contactEmail || '').trim().toLowerCase();
     let cleanCareerUrl = (careerUrl || '').trim();
     let domain = '';
+    let websiteGuessed = false;
 
     // 0. If user typed an email or URL into the "Company Name" field, auto-parse it
     if (cleanName.includes('@') && !cleanName.includes(' ')) {
@@ -73,7 +81,18 @@ export const DiscoveryService = {
         if (!cleanCareerUrl && u.pathname && u.pathname !== '/') cleanCareerUrl = u.href;
         const hostBase = u.hostname.replace(/^(www|careers|jobs|apply|career)\./i, '').split('.')[0];
         cleanName = hostBase.charAt(0).toUpperCase() + hostBase.slice(1);
-      } catch {}
+      } catch { }
+    }
+
+    // 0.5 Check NSE / verified enterprise registry before guessing domains from legal names
+    const nseMatch = lookupNseCompany(cleanName, symbol);
+    if (nseMatch) {
+      if (!cleanWebsite || isAutoGuessedDeadLegalDomain(cleanWebsite, cleanName)) {
+        cleanWebsite = nseMatch.website;
+      }
+      if (!cleanCareerUrl || isAutoGuessedDeadLegalDomain(cleanCareerUrl, cleanName)) {
+        cleanCareerUrl = nseMatch.careerUrl || '';
+      }
     }
 
     // 1. Try extracting domain from website or careerUrl
@@ -82,7 +101,7 @@ export const DiscoveryService = {
       try {
         const u = urlCandidate.startsWith('http') ? urlCandidate : `https://${urlCandidate}`;
         domain = new URL(u).hostname.toLowerCase().replace(/^www\./, '');
-      } catch {}
+      } catch { }
     }
 
     // 2. If no domain from URL, extract from email
@@ -93,15 +112,14 @@ export const DiscoveryService = {
       }
     }
 
-    // 3. If no domain yet, deduce from company name
-    if (!domain && cleanName) {
-      const slug = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (slug) {
-        domain = `${slug}.com`;
-      }
+    // 3. If no domain yet, strip corporate legal suffixes ("Limited", "Industries", etc.) before deducing fallback slug
+    const stripped = stripLegalSuffixes(cleanName);
+    if (!domain && stripped.primarySlug) {
+      domain = `${stripped.primarySlug}.com`;
+      websiteGuessed = true;
     }
 
-    // 3.5 Resolve known parked/corporate domain aliases (e.g. aptara.com redirects to parked dynamo.com; real domain is aptaracorp.com)
+    // 3.5 Resolve known parked/corporate domain aliases
     const DOMAIN_ALIASES = {
       'aptara.com': 'aptaracorp.com',
       'hcl.com': 'hcltech.com',
@@ -123,8 +141,8 @@ export const DiscoveryService = {
     // Check if domain is a 3rd party aggregator
     const isAggregator = domain && this.AGGREGATOR_DOMAINS.some(aggr => domain.includes(aggr));
     if (isAggregator) {
-      // Discard aggregator domain to force direct company search
-      domain = cleanName ? `${cleanName.toLowerCase().replace(/[^a-z0-9]/g, '')}.com` : '';
+      domain = stripped.primarySlug ? `${stripped.primarySlug}.com` : '';
+      websiteGuessed = true;
     }
 
     // If company name was missing, derive from domain
@@ -147,6 +165,84 @@ export const DiscoveryService = {
       contactEmail: cleanEmail,
       careerUrl: cleanCareerUrl,
       isAggregator,
+      websiteGuessed,
+      nseMatch,
+      brandTokens: stripped.brandTokens,
+    };
+  },
+
+  /**
+   * Resolve a company's real official website & ATS portal:
+   * 1) Verified NSE Directory match
+   * 2) Existing non-fabricated URL
+   * 3) Free Wikidata P856 Official Website API
+   * 4) Multi-TLD live domain probe (.com, .co.in, .in) with stripped legal suffixes
+   */
+  async resolveRealWebsite(companyName = '', currentWebsite = '', symbol = '') {
+    const nseEntry = lookupNseCompany(companyName, symbol);
+    if (nseEntry) {
+      return {
+        website: nseEntry.website,
+        careerUrl: nseEntry.careerUrl || '',
+        ats: nseEntry.ats || '',
+        atsToken: nseEntry.atsToken || '',
+        brandAliases: nseEntry.aliases || [],
+        verified: true,
+        source: 'NSE_DIRECTORY',
+      };
+    }
+
+    if (currentWebsite && !isAutoGuessedDeadLegalDomain(currentWebsite, companyName)) {
+      const normUrl = this.normalizeWebsite(currentWebsite);
+      if (normUrl) {
+        return {
+          website: normUrl,
+          careerUrl: '',
+          ats: '',
+          atsToken: '',
+          brandAliases: [],
+          verified: true,
+          source: 'EXISTING_URL',
+        };
+      }
+    }
+
+    // Query Wikidata P856 official website
+    const wikiUrl = await resolveOfficialWebsiteViaWikidata(companyName, symbol);
+    if (wikiUrl) {
+      return {
+        website: wikiUrl,
+        careerUrl: '',
+        ats: '',
+        atsToken: '',
+        brandAliases: [],
+        verified: true,
+        source: 'WIKIDATA_P856',
+      };
+    }
+
+    // Probe live .com / .co.in / .in candidates
+    const probedUrl = await probeLiveDomainCandidates(companyName, symbol);
+    if (probedUrl) {
+      return {
+        website: probedUrl,
+        careerUrl: '',
+        ats: '',
+        atsToken: '',
+        brandAliases: [],
+        verified: true,
+        source: 'DOMAIN_PROBE',
+      };
+    }
+
+    return {
+      website: '',
+      careerUrl: '',
+      ats: '',
+      atsToken: '',
+      brandAliases: [],
+      verified: false,
+      source: 'UNRESOLVED',
     };
   },
 
@@ -215,17 +311,28 @@ export const DiscoveryService = {
       return { ats: 'Algolia InstantSearch', token: 'algolia', algoliaUrl: url };
     }
 
-    // 0.09 SAP SuccessFactors Recruiting Marketing (Wipro careers.wipro.com, HCL, Infosys, Deloitte, etc.)
+    // 0.09 SAP SuccessFactors Recruiting Marketing (Wipro, Cipla, Sun Pharma, Birlasoft, Nestle, Colgate, Timken, etc.)
     if (
       combinedLower.includes('rmkcdn.successfactors.com') ||
       combinedLower.includes('sapsf.eu') ||
       combinedLower.includes('sapsf.com') ||
       combinedLower.includes('j2w.init') ||
+      combinedLower.includes('jobtitle-link') ||
+      (combinedLower.includes('data-row') && combinedLower.includes('paginationlabel')) ||
       combinedLower.includes('searchresultsunify') ||
       combinedLower.includes('/services/recruiting/v1/jobs') ||
-      (url && /careers\.wipro\.com/i.test(url))
+      (url && /careers\.wipro\.com|careers\.cipla\.com|careers\.sunpharma\.com|jobs\.birlasoft\.com|jobdetails\.nestle\.com|jobs\.colgate\.com|careers\.timken\.com/i.test(url))
     ) {
       return { ats: 'SAP SuccessFactors', token: 'sapsf', sapsfUrl: url };
+    }
+
+    // 0.095 Zoho Recruit / PeopleStrong (Indian enterprise & mid-market ATS)
+    if (combinedLower.includes('zohorecruit.com') || combinedLower.includes('zohorecruit.in') || combinedLower.includes('/recruit/v2/public/')) {
+      return { ats: 'Zoho Recruit', token: 'zoho', careerUrl: url };
+    }
+    if (combinedLower.includes('peoplestrong.com')) {
+      const psMatch = combined.match(/https?:\/\/[a-zA-Z0-9.-]*peoplestrong\.com[^\s"'<>]*/i);
+      return { ats: 'PeopleStrong', token: 'peoplestrong', careerUrl: psMatch ? psMatch[0] : url };
     }
 
     // 0.1 Oracle Cloud HCM / Fusion Candidate Experience (Dell, Siemens, Marriott, FedEx, etc.)
@@ -270,37 +377,43 @@ export const DiscoveryService = {
             tenant,
             site,
           };
-        } catch {}
+        } catch { }
       }
       return { ats: 'Workday', token: null };
     }
 
     // 2. Greenhouse
-    if (combinedLower.includes('boards.greenhouse.io') || combinedLower.includes('api.greenhouse.io') || combinedLower.includes('grnh.se')) {
-      const match = url.match(/boards\.greenhouse\.io\/(?:embed\/job_board\?for=)?([^/?&#]+)/i) ||
-                    html.match(/boards\.greenhouse\.io\/(?:embed\/job_board\?for=)?([a-zA-Z0-9_-]+)/i) ||
-                    html.match(/grnh\.se\/([a-zA-Z0-9_-]+)/i);
+    if (
+      combinedLower.includes('boards.greenhouse.io') ||
+      combinedLower.includes('job-boards.greenhouse.io') ||
+      combinedLower.includes('job-boards.eu.greenhouse.io') ||
+      combinedLower.includes('api.greenhouse.io') ||
+      combinedLower.includes('grnh.se')
+    ) {
+      const match = url.match(/(?:boards|job-boards(?:\.eu)?)\.greenhouse\.io\/(?:embed\/job_board\?for=)?([^/?&#]+)/i) ||
+        html.match(/(?:boards|job-boards(?:\.eu)?)\.greenhouse\.io\/(?:embed\/job_board\?for=)?([a-zA-Z0-9_-]+)/i) ||
+        html.match(/grnh\.se\/([a-zA-Z0-9_-]+)/i);
       return { ats: 'Greenhouse', token: match ? match[1] : null };
     }
 
     // 3. Lever
     if (combinedLower.includes('jobs.lever.co') || combinedLower.includes('api.lever.co')) {
       const match = url.match(/jobs\.lever\.co\/([^/?&#]+)/i) ||
-                    html.match(/jobs\.lever\.co\/([a-zA-Z0-9_-]+)/i);
+        html.match(/jobs\.lever\.co\/([a-zA-Z0-9_-]+)/i);
       return { ats: 'Lever', token: match ? match[1] : null };
     }
 
     // 4. Ashby
     if (combinedLower.includes('jobs.ashbyhq.com')) {
       const match = url.match(/jobs\.ashbyhq\.com\/([^/?&#]+)/i) ||
-                    html.match(/jobs\.ashbyhq\.com\/([a-zA-Z0-9_-]+)/i);
+        html.match(/jobs\.ashbyhq\.com\/([a-zA-Z0-9_-]+)/i);
       return { ats: 'Ashby', token: match ? match[1] : null };
     }
 
     // 5. SmartRecruiters (Bosch, Swiggy, PhonePe, Skechers, Publicis, etc.)
     if (combinedLower.includes('smartrecruiters.com') || combinedLower.includes('smrtr.io')) {
       const match = url.match(/(?:careers\.)?smartrecruiters\.com\/([^/?&#]+)/i) ||
-                    html.match(/(?:careers\.)?smartrecruiters\.com\/([a-zA-Z0-9_-]+)/i);
+        html.match(/(?:careers\.)?smartrecruiters\.com\/([a-zA-Z0-9_-]+)/i);
       return { ats: 'SmartRecruiters', token: match ? match[1] : null };
     }
 
@@ -313,79 +426,79 @@ export const DiscoveryService = {
     // 6. Workable
     if (combinedLower.includes('apply.workable.com')) {
       const match = url.match(/apply\.workable\.com\/([^/?&#]+)/i) ||
-                    html.match(/apply\.workable\.com\/([a-zA-Z0-9_-]+)/i);
+        html.match(/apply\.workable\.com\/([a-zA-Z0-9_-]+)/i);
       return { ats: 'Workable', token: match ? match[1] : null };
     }
 
     // 7. BambooHR
     if (combinedLower.includes('bamboohr.com')) {
       const match = url.match(/([a-zA-Z0-9_-]+)\.bamboohr\.com/i) ||
-                    html.match(/([a-zA-Z0-9_-]+)\.bamboohr\.com/i);
+        html.match(/([a-zA-Z0-9_-]+)\.bamboohr\.com/i);
       return { ats: 'BambooHR', token: match ? match[1] : null };
     }
 
     // 8. Recruitee
     if (combinedLower.includes('recruitee.com')) {
       const match = url.match(/([a-zA-Z0-9_-]+)\.recruitee\.com/i) ||
-                    html.match(/([a-zA-Z0-9_-]+)\.recruitee\.com/i);
+        html.match(/([a-zA-Z0-9_-]+)\.recruitee\.com/i);
       return { ats: 'Recruitee', token: match ? match[1] : null };
     }
 
     // 9. iCIMS (AT&T, FedEx, Boeing, L'Oreal, Raytheon, Northrop Grumman, etc.)
     if (combinedLower.includes('icims.com') || combinedLower.includes('icims-jobs') || combinedLower.includes('icimscloud')) {
       const match = url.match(/([a-zA-Z0-9_-]+)\.icims\.com/i) ||
-                    html.match(/([a-zA-Z0-9_-]+)\.icims\.com/i) ||
-                    html.match(/iSiteID=([^&"' ]+)/i);
+        html.match(/([a-zA-Z0-9_-]+)\.icims\.com/i) ||
+        html.match(/iSiteID=([^&"' ]+)/i);
       return { ats: 'iCIMS', token: match ? match[1] : null, careerUrl: url };
     }
 
     // 10. Taleo / Oracle Recruiting Cloud (HP, Oracle, Toyota, Deutsche Bank, Nordstrom, Nissan)
     if (combinedLower.includes('taleo.net') || combinedLower.includes('oraclecloud.com/hcm') || combinedLower.includes('oracle recruiting')) {
       const match = url.match(/([a-zA-Z0-9_-]+)\.taleo\.net/i) ||
-                    html.match(/([a-zA-Z0-9_-]+)\.taleo\.net/i) ||
-                    html.match(/orgCode=([^&"' ]+)/i);
+        html.match(/([a-zA-Z0-9_-]+)\.taleo\.net/i) ||
+        html.match(/orgCode=([^&"' ]+)/i);
       return { ats: 'Taleo', token: match ? match[1] : null, careerUrl: url };
     }
 
     // 11. Brassring / Kenexa (GM, Lockheed Martin, P&G, Philips, government agencies)
     if (combinedLower.includes('brassring.com') || combinedLower.includes('kenexa.com') || combinedLower.includes('sjobs.brassring')) {
       const match = url.match(/([a-zA-Z0-9_-]+)\.brassring\.com/i) ||
-                    html.match(/([a-zA-Z0-9_-]+)\.brassring\.com/i);
+        html.match(/([a-zA-Z0-9_-]+)\.brassring\.com/i);
       return { ats: 'Brassring', token: match ? match[1] : null, careerUrl: url };
     }
 
     // 12. Rippling ATS
     if (combinedLower.includes('ats.rippling.com') || combinedLower.includes('rippling.com')) {
       const match = url.match(/ats\.rippling\.com\/([^/?#]+)/i) ||
-                    html.match(/ats\.rippling\.com\/([a-zA-Z0-9_-]+)/i);
+        html.match(/ats\.rippling\.com\/([a-zA-Z0-9_-]+)/i);
       return { ats: 'Rippling', token: match ? match[1] : null, careerUrl: url };
     }
 
     // 13. JazzHR
     if (combinedLower.includes('jazzhr.com') || combinedLower.includes('app.jazz.co') || combinedLower.includes('applytojob.com')) {
       const match = url.match(/([a-zA-Z0-9_-]+)\.applytojob\.com/i) ||
-                    html.match(/([a-zA-Z0-9_-]+)\.applytojob\.com/i);
+        html.match(/([a-zA-Z0-9_-]+)\.applytojob\.com/i);
       return { ats: 'JazzHR', token: match ? match[1] : null, careerUrl: url };
     }
 
     // 14. Comeet
     if (combinedLower.includes('comeet.co') || combinedLower.includes('comeet.com')) {
       const match = url.match(/comeet\.co\/jobs\/([^/?#]+)/i) ||
-                    html.match(/comeet\.co\/jobs\/([a-zA-Z0-9_-]+)/i);
+        html.match(/comeet\.co\/jobs\/([a-zA-Z0-9_-]+)/i);
       return { ats: 'Comeet', token: match ? match[1] : null, careerUrl: url };
     }
 
     // 15. Personio (European SaaS ATS — heavily used in Germany, Spain, UK)
     if (combinedLower.includes('personio.de') || combinedLower.includes('personio.com') || combinedLower.includes('jobs.personio')) {
       const match = url.match(/([a-zA-Z0-9_-]+)\.personio\.de/i) ||
-                    html.match(/([a-zA-Z0-9_-]+)\.personio\.de/i);
+        html.match(/([a-zA-Z0-9_-]+)\.personio\.de/i);
       return { ats: 'Personio', token: match ? match[1] : null, careerUrl: url };
     }
 
     // 16. Pinpoint
     if (combinedLower.includes('pinpointhq.com')) {
       const match = url.match(/([a-zA-Z0-9_-]+)\.pinpointhq\.com/i) ||
-                    html.match(/([a-zA-Z0-9_-]+)\.pinpointhq\.com/i);
+        html.match(/([a-zA-Z0-9_-]+)\.pinpointhq\.com/i);
       return { ats: 'Pinpoint', token: match ? match[1] : null, careerUrl: url };
     }
 
@@ -407,7 +520,7 @@ export const DiscoveryService = {
     let domain = '';
     try {
       domain = new URL(origin).hostname.replace(/^www\./, '');
-    } catch {}
+    } catch { }
 
     // Step 1: Discovered Sitemaps from robots.txt
     let jobSitemap = '';
@@ -423,7 +536,7 @@ export const DiscoveryService = {
             break;
           }
         }
-      } catch {}
+      } catch { }
     }
 
     // Helper: scans any loaded HTML page for hiring / career links across header, footer, menus & ATS URLs
@@ -458,6 +571,11 @@ export const DiscoveryService = {
           href.includes('phenompeople.com') ||
           href.includes('successfactors.com') ||
           href.includes('sapsf.') ||
+          href.includes('darwinbox.in') ||
+          href.includes('zohorecruit.') ||
+          href.includes('peoplestrong.com') ||
+          href.includes('kekahire.com') ||
+          href.includes('ripplehire.com') ||
           href.includes('breezy.hr') ||
           href.includes('icims.com') ||
           href.includes('taleo.net') ||
@@ -507,7 +625,7 @@ export const DiscoveryService = {
       if (found) {
         try {
           return new URL(found, baseUrl).href;
-        } catch {}
+        } catch { }
       }
       return null;
     };
@@ -556,7 +674,7 @@ export const DiscoveryService = {
               }
             }
           }
-        } catch {}
+        } catch { }
       }
     }
 
@@ -569,6 +687,8 @@ export const DiscoveryService = {
       '/careers/search',
       '/job-list',
       '/careers',
+      '/career.html',
+      '/careers.html',
       '/jobs',
       '/job-search',
       '/join-us',
@@ -616,7 +736,7 @@ export const DiscoveryService = {
                     };
                   }
                 }
-              } catch {}
+              } catch { }
             }
           }
 
@@ -635,7 +755,7 @@ export const DiscoveryService = {
             html,
           };
         }
-      } catch {}
+      } catch { }
     }
 
     // Step 3: Inspect homepage for career links anywhere (navigation, footer, submenus, buttons)
@@ -679,10 +799,10 @@ export const DiscoveryService = {
                 };
               }
             }
-          } catch {}
+          } catch { }
         }
       }
-    } catch {}
+    } catch { }
 
     return {
       careerUrl: origin,
@@ -712,7 +832,7 @@ export const DiscoveryService = {
     // 2. Scan text for public emails
     const emailRegex = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g;
     const matches = html.match(emailRegex) || [];
-    
+
     // Prefer hiring/contact prefixes
     const preferred = matches.find(e => /^(careers|jobs|recruitment|talent|hr|contact|info|hello|team)@/i.test(e));
     if (preferred && !this.isIgnoredEmail(preferred)) {

@@ -1,0 +1,19 @@
+{
+  "name": "lucohire-scraper-vps-service",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Dedicated 2-stage portal & career-page scraper service for LucoHire V2 (runs on separate server & separate DB).",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "dependencies": {
+    "cheerio": "^1.2.0",
+    "cors": "^2.8.5",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "mysql2": "^3.14.1",
+    "pg": "^8.13.1"
+  }
+}

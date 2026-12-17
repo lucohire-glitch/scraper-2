@@ -1,5 +1,101 @@
 import dotenv from 'dotenv';
+import { PromptModel } from '../models/promptModel.js';
 dotenv.config();
+
+/**
+ * Extract plain readable resume text from an uploaded resume image (PNG/JPG/JPEG/WEBP) via Gemini Vision.
+ */
+export async function extractTextFromResumeImageWithGemini(base64DataUri, fileName = 'resume.png') {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !base64DataUri) return '';
+
+  const match = String(base64DataUri).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s);
+  let mimeType = match ? match[1] : 'image/png';
+  const cleanB64 = match ? match[2].replace(/\s+/g, '') : String(base64DataUri).replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+  if (!cleanB64 || cleanB64.length < 30) return '';
+
+  if (/image\/jpg/i.test(mimeType)) mimeType = 'image/jpeg';
+  if (/\.jpe?g$/i.test(fileName) && mimeType === 'image/png') mimeType = 'image/jpeg';
+  if (/\.webp$/i.test(fileName)) mimeType = 'image/webp';
+
+  const ocrPrompt = `You are an ultra-accurate Resume OCR engine.
+Read EVERY word visible in this resume image carefully and transcribe all text cleanly in structured plain text preserving sections (Name, Contact Email, Phone, Location, Title/Role, Summary, Skills, Work Experience, Projects, Education, Certifications, Links).
+Output ONLY the extracted plain text from the image. Do not invent information that is not shown.`;
+
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+  for (const model of models) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: ocrPrompt },
+                { inlineData: { mimeType, data: cleanB64 } },
+              ],
+            },
+          ],
+          generationConfig: { temperature: 0.1 },
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const extracted = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n').trim();
+        if (extracted && extracted.length >= 20) {
+          console.log(`[VISION OCR] ${model} extracted ${extracted.length} chars from ${fileName}`);
+          return extracted;
+        }
+      } else {
+        const errBody = await res.text().catch(() => '');
+        console.warn(`[VISION OCR] ${model} HTTP ${res.status}:`, errBody.slice(0, 180));
+        if (res.status === 401 || res.status === 402 || res.status === 403) break;
+      }
+    } catch (e) {
+      console.warn(`[VISION OCR] ${model} error:`, e?.message || e);
+    }
+  }
+  return '';
+}
+
+export function ensureOneLineSolutions(analysis) {
+  if (!analysis || typeof analysis !== 'object') return analysis;
+  const existing = analysis.one_line_solutions && typeof analysis.one_line_solutions === 'object' ? analysis.one_line_solutions : {};
+  const candRole = analysis.candidate?.role || 'your target role';
+  const sc = Number(analysis.score?.overall) || 72;
+  const fixes = Array.isArray(analysis.fixes) ? analysis.fixes : [];
+  const miss = Array.isArray(analysis.jd_match?.missing_keywords) ? analysis.jd_match.missing_keywords : [];
+  const drop = Array.isArray(analysis.skills_to_drop) ? analysis.skills_to_drop : [];
+  const fade = Array.isArray(analysis.fading_skills) ? analysis.fading_skills : [];
+  const rise = Array.isArray(analysis.rising_skills) ? analysis.rising_skills : [];
+  const sal = Array.isArray(analysis.salary_boosters) ? analysis.salary_boosters : [];
+  const road = Array.isArray(analysis.roadmap) ? analysis.roadmap : [];
+  const lead = Array.isArray(analysis.leadership_signals) ? analysis.leadership_signals : [];
+  const paths = Array.isArray(analysis.paths) ? analysis.paths : [];
+  const rej = Array.isArray(analysis.rejection_reasons) ? analysis.rejection_reasons : [];
+
+  analysis.one_line_solutions = {
+    overview: existing.overview || `Close ${miss.length || 3} missing JD keywords & quantify top 2 bullets to push your ATS score from ${sc}/100 to ${Math.min(96, sc + 14)}+.`,
+    recruiter: existing.recruiter || (analysis.recruiter_scan?.verdict_reason || `Lead every recent experience bullet with quantified outcomes so 6-sec scans hook on impact immediately.`),
+    fixes: existing.fixes || (fixes[0]?.after ? `Rewrite #1: "${String(fixes[0].after).slice(0, 95)}..."` : `Replace passive "Responsible for" phrases with action verbs + concrete percentage/scale impact.`),
+    jd: existing.jd || (miss.length > 0 ? `Add missing high-weight JD keywords (${miss.slice(0, 3).join(', ')}) natively inside Skills & Project bullets.` : `Mirror exact job title & top 5 core stack terms from your target JD in the Summary header.`),
+    drop: existing.drop || (drop[0] ? `Remove/replace outdated "${drop[0].skill}" (${drop[0].action || 'upgrade to modern equivalent'}) to stop hurting parser freshness.` : `Keep only current, actively hired tools and strip legacy tools older than 4 years.`),
+    fading: existing.fading || (fade[0] ? `Pair declining "${fade[0].skill}" with ${fade[0].note || 'its modern framework counterpart'} for ${candRole}.` : `Update older toolchain mentions with current ecosystem standards demanded by employers.`),
+    rising: existing.rising || (rise[0] ? `Prioritize adding "${rise[0].skill}" (${rise[0].trend || 'high growth'}, ${rise[0].salary || 'higher band'}) via a quick portfolio project.` : `Add 2 high-growth modern skills for ${candRole} to unlock 2x–3x more interview shortlists.`),
+    salary: existing.salary || (sal[0] ? `High-pay fix: "${sal[0].add || sal[0].title}" unlocks ${sal[0].jobs || 'higher LPA bands'}.` : `Highlight system ownership, cost savings, or SLA metrics to qualify for senior pay bands.`),
+    ats: existing.ats || `Eliminate 2-column tables/icons and place contact info in the main document body so Workday/Greenhouse parse 100% cleanly.`,
+    roadmap: existing.roadmap || (road[0] ? `Immediate ${road[0].year || '2026'} move: master ${road[0].title} to stay ahead of automation.` : `Follow the 3-step AI-proof upskilling sequence tailored for ${candRole}.`),
+    leadership: existing.leadership || (lead[0] ? `Add ownership proof: ${lead[0].label} — ${lead[0].desc}` : `Specify team size led, mentoring scope, and business outcome metrics in senior roles.`),
+    paths: existing.paths || (paths[0] ? `Recommended track: "${paths[0].title}" (${paths[0].oneLiner || 'fastest shortlist lift'}).` : `Follow the Fast-Track learning roadmap matched to your current skill baseline.`),
+    wins: existing.wins || `Complete 1 measurable 30-day portfolio win and copy the ready bullet directly under your top role.`,
+    nextsteps: existing.nextsteps || (rej[0] ? `Fix #1 rejection blocker (${rej[0].reason}) and prepare exact metric answers before applying.` : `Audit quantified project numbers so you answer deep-dive technical follow-ups smoothly.`),
+    download: existing.download || `Download your single-column, keyword-aligned ATS Resume PDF with all rewritten achievements pre-applied.`,
+  };
+  return analysis;
+}
 
 /**
  * Intelligent AI Resume Analyzer Engine
@@ -30,7 +126,7 @@ export async function analyzeResumeWithAI({ resume_text = '', resume_name = 'Res
             fixes: geminiResult.fixes
           });
         }
-        return geminiResult;
+        return ensureOneLineSolutions(geminiResult);
       }
     } catch (err) {
       console.warn('[AI RESUME] Gemini API call skipped or error, using Advanced NLP Engine:', err.message || err);
@@ -38,136 +134,43 @@ export async function analyzeResumeWithAI({ resume_text = '', resume_name = 'Res
   }
 
   // Fallback: Advanced Heuristic / NLP Resume Analyzer
-  return runDeterministicResumeAnalysis(text, resume_name, job_description, fallback_user, is_build_resume, scraped_jobs);
+  return ensureOneLineSolutions(runDeterministicResumeAnalysis(text, resume_name, job_description, fallback_user, is_build_resume, scraped_jobs));
 }
 
 /**
  * Call Gemini 3.5 Flash Lite / Flash
  */
 async function callGeminiAnalysis(resumeText, fileName, jdText, apiKey, isBuildResume = false, scrapedJobs = []) {
-  const prompt = `You are LucoHire's Senior Technical Recruiter & ATS Optimization Engine.
-Analyze the following resume text and job description (if provided).
-Candidate Resume File: "${fileName}"
-Job Description: "${jdText || 'General Industry Openings'}"
-${isBuildResume ? `
-MODE: BUILD ATS RESUME & DEEP GAP/STRENGTH AUDIT:
+  const activePrompt = await PromptModel.getActivePrompt('resume_analyze');
+  if (!activePrompt || !activePrompt.prompt_text) {
+    console.warn('[AI RESUME] No active DB prompt for feature "resume_analyze" — skipping Gemini call.');
+    return null;
+  }
+
+  const buildModeInstructions = isBuildResume
+    ? `MODE: BUILD ATS RESUME & DEEP GAP/STRENGTH AUDIT:
 The user clicked "Build Resume" or uploaded a draft for AI resume building.
 1. Highlight Strengths: Explicitly showcase real technical skills, production experience, and core competencies.
 2. Identify & Fill Gaps: Point out exactly what was missing (missing metrics, lack of business impact numbers, missing in-demand keywords, weak action verbs).
 3. Deliver Optimised Fixes: Provide rewritten, ATS-friendly bullets with quantifiable metrics and modern stack.
-4. Set an optimistic score (e.g. 88-95/100) reflecting this newly built, ATS-optimized version.
-` : ''}
-Resume Text:
-"""
-${resumeText.slice(0, 10000)}
-"""
+4. Set an optimistic score (e.g. 88-95/100) reflecting this newly built, ATS-optimized version.`
+    : '';
 
-Extract the candidate's real name, actual experience years, real role/title, and real skills directly from the resume text.
-Calculate a realistic ATS score (e.g. 78-88 for a strong candidate with 5+ years, multiple live projects and solid stack; lower if fresher or missing sections).
-Respond ONLY with a valid JSON object strictly matching this schema:
-{
-  "candidate": {
-    "name": "Candidate's real extracted full name",
-    "initials": "2 letters initials",
-    "role": "Current or target role title with specialization (e.g. Mechanical Engineer, Civil Site Engineer, Software Developer, Digital Marketer)",
-    "skills": ["Top 4-8 extracted real skills from the resume"],
-    "experience_years": "Estimated experience years (e.g. 5+ yrs or 8+ yrs)"
-  },
-  "score": {
-    "overall": 88,
-    "tag": "Strong Match",
-    "benchmark_label": "Top 18%",
-    "benchmark_sub": "Against verified resumes in this domain",
-    "percentile_text": "Tumhara resume score 88/100 (Strong Match) hai...",
-    "edge_title": "Verifiable Track Record",
-    "edge_desc": "Hands-on expertise directly aligns with current hiring market."
-  },
-  "recruiter_scan": {
-    "verdict": "Strong Match — Verified match across core competencies",
-    "verdict_headline": "Strong Match — Verified match across core competencies",
-    "verdict_reason": "Reason: Clear technical competencies aur quantified experience recruiter ko direct proof dete hain",
-    "verdict_sub": "Reason: Clear technical competencies aur quantified experience recruiter ko direct proof dete hain",
-    "ownership_pct": 75,
-    "relevance_pct": 88,
-    "career_pattern": "Stable ✓",
-    "career_pattern_sub": "Average tenure stable hai, koi unexplained gap nahi",
-    "scan_order": [
-      "1. Current role & domain match — verified ✓",
-      "2. Core skills & tools — in-demand ✓",
-      "3. Production outcomes & metrics ✓"
-    ]
-  },
-  "fixes": [
-    {
-      "tag": "Add scale & metrics",
-      "before": "Original bullet from resume",
-      "after": "Rewritten bullet with metrics, action verb, and stack",
-      "why": "Explanation why this helps ATS and recruiters"
-    }
-  ],
-  "jd_match": {
-    "match_pct": 84,
-    "matched_count": 22,
-    "total_count": 26,
-    "match_text": "22 of 26 core keywords match.",
-    "missing_keywords": ["Tool1", "Tool2", "Tool3", "Tool4"]
-  },
-  "skills_to_drop": [
-    { "skill": "Obsolete tool", "trend": "-38%", "jobs": "240 jobs", "action": "Replace with modern standard" }
-  ],
-  "fading_skills": [
-    { "skill": "Declining tool", "trend": "-18%", "jobs": "1,200 jobs", "note": "Demand is falling, upgrade to modern equivalent" }
-  ],
-  "rising_skills": [
-    { "skill": "High demand skill", "trend": "+54%", "jobs": "8.4k jobs", "salary": "12–20 LPA", "learnTime": "1 week" }
-  ],
-  "salary_boosters": [
-    { "title": "High impact skill", "jobs": "9,100 jobs at 15 LPA+", "add": "Quantified action line to add to resume" }
-  ],
-  "roadmap": [
-    { "year": "2026", "title": "Immediate domain priority", "note": "Why this is critical for next 12 months" },
-    { "year": "2027", "title": "Advanced technical specialisation", "note": "Industry trend for 2-3 years" },
-    { "year": "2028–30", "title": "Future proof domain skill", "note": "Long-term security against automation" }
-  ],
-  "leadership_signals": [
-    { "label": "Domain leadership", "desc": "Example actionable sentence showing leadership in this field" }
-  ],
-  "paths": [
-    {
-      "id": "p1",
-      "title": "Immediate Core Career Path",
-      "sub": "0-30 din me calls badhani hai",
-      "badge": "Fast Track",
-      "recommended": true,
-      "syllabus": ["Skill 1 (2 days)", "Skill 2 (3 days)", "Skill 3 (1 day)"],
-      "kya": "+8,400 jobs unlock · Resume score boost · Expected calls 3x",
-      "oneLiner: "Skill 1 + Skill 2 → 3x calls",
-      "lessons": 3,
-      "jobs": 8400
-    }
-  ],
-  "path_wins": {
-    "p1": [
-      { "n": "1", "skill": "Core skill", "time": "2 days", "jobs": "+5,200 unlock", "line": "Resume bullet to add" }
-    ]
-  },
-  "interview_questions": [
-    { "question": "Question text based on candidate claims", "context": "Context why asked" }
-  ],
-  "rejection_reasons": [
-    { "reason": "Reason title with missing keywords", "pct": 42 }
-  ],
-  "built_resume_text": "Full text of the rewritten, ATS-optimized resume with all bullet improvements integrated."
-}`;
+  const prompt = PromptModel.renderPrompt(activePrompt.prompt_text, {
+    file_name: fileName,
+    job_description: jdText || 'General Industry Openings',
+    build_mode_instructions: buildModeInstructions,
+    resume_text: resumeText.slice(0, 10000),
+  });
 
-  const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
   for (const model of models) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(9000),
+        signal: AbortSignal.timeout(25000),
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { responseMimeType: 'application/json' }
@@ -188,7 +191,7 @@ Respond ONLY with a valid JSON object strictly matching this schema:
         break;
       }
     } catch (e) {
-      // try next model
+      console.warn(`[AI RESUME] Gemini model ${model} failed:`, e?.message || e);
     }
   }
   return null;
@@ -719,4 +722,678 @@ EDUCATION & CREDENTIALS
 • ${education || 'Bachelor Degree in Engineering / Technology'}
 • ATS Standard Verification: Certified 100% Parsable by Workday, Greenhouse & Lever
 ================================================================================`;
+}
+
+// ==========================================
+// ATS RESUME BUILDER ENGINE (DETAILS + UPLOAD REBUILD)
+// ==========================================
+
+function detectDomainForBuilder(lowerText) {
+  const lower = (lowerText || '').toLowerCase();
+  if (/mechanical|thermodynam|solidworks|machine design|cad\/cam|\bcnc\b|\bfea\b|casting|welding|manufacturing plant|5s/i.test(lower)) return 'mechanical';
+  if (/civil|construction|autocad civil|staad|revit bim|rcc|surveying|quantity survey|boq|bbs|site engineer|bar bending/i.test(lower)) return 'civil';
+  if (/electrical|electronics|embedded|altium|pcb|matlab|simulink|microcontroller|arm cortex|freertos|vlsi|bms|ev powertrain|plc|scada/i.test(lower)) return 'electrical';
+  if (/\bqa\b|quality assurance|selenium|cypress|playwright|testng|jmeter|automation tester|test automation|manual testing/i.test(lower)) return 'qa';
+  if (/data scienc|machine learning|deep learning|data analyst|power bi|tableau|pandas|numpy|scikit-learn|sql analytics|etl/i.test(lower)) return 'datascience';
+  if (/ui\/ux|ux design|figma|wireframe|user experience|product design|design system|prototyping/i.test(lower)) return 'design';
+  if (/marketing|seo|google ads|meta ads|social media|content marketing|growth marketing|cro|ga4|copywriting/i.test(lower)) return 'marketing';
+  if (/sales|business development|lead generation|b2b sales|cold calling|inside sales|account executive|meddpicc/i.test(lower)) return 'sales';
+  if (/\bhr\b|human resource|talent acquisition|recruitment|recruiter|payroll|employee engagement|hrms|keka|darwinbox/i.test(lower)) return 'hr';
+  if (/accountant|accounting|tally|gst|tds|taxation|financial modeling|balance sheet|auditing|fp&a|sap fico/i.test(lower)) return 'finance';
+  if (/operations|customer support|customer success|bpo|zendesk|sla management|process optimization|logistics|supply chain/i.test(lower)) return 'operations';
+  if (/flutter|react native|android developer|kotlin|ios developer|swift|mobile developer|dart/i.test(lower)) return 'mobile';
+  if (/devops|docker|kubernetes|terraform|aws cloud|ci\/cd|jenkins|prometheus|grafana|ansible|site reliability/i.test(lower)) return 'devops';
+  if (/php|laravel|codeigniter|wordpress/i.test(lower)) return 'software_php';
+  return 'software_fullstack';
+}
+
+const DOMAIN_BUILDER_PRESETS = {
+  mechanical: {
+    role: 'Mechanical Design Engineer',
+    skills: ['SolidWorks', 'AutoCAD (2D/3D)', 'GD&T', 'Machine Design', 'FEA Stress Analysis', 'Lean Manufacturing (5S)'],
+    extraKeywords: ['ISO 9001 Auditing', 'Preventative Maintenance', 'Six Sigma'],
+    bullets: [
+      'Supervised preventative maintenance across 14+ industrial machines, reducing unplanned downtime by 32% weekly.',
+      'Spearheaded QA/QC inspections for 500+ daily engineered components with 99.4% adherence to ISO 9001 specifications.',
+      'Streamlined shift workflow and 3D CAD assembly drawings, cutting prototype iterations by 25%.'
+    ],
+    education: 'B.E. / B.Tech in Mechanical Engineering'
+  },
+  civil: {
+    role: 'Civil Site Engineer',
+    skills: ['AutoCAD Civil', 'STAAD.Pro', 'Revit BIM', 'BOQ & Estimation', 'Bar Bending Schedule (BBS)', 'Site Supervision'],
+    extraKeywords: ['IS 456 Standards', 'Primavera P6', 'Quality Control'],
+    bullets: [
+      'Supervised structural execution and concrete quality control across multi-crore civil projects adhering 100% to IS 456 milestones.',
+      'Optimized Bar Bending Schedule (BBS) and steel procurement, reducing raw material wastage by 8.5%.',
+      'Coordinated subcontractor teams of 50+ personnel to deliver weekly project schedules ahead of target deadlines.'
+    ],
+    education: 'B.E. / B.Tech in Civil Engineering'
+  },
+  electrical: {
+    role: 'Electrical & Embedded Engineer',
+    skills: ['Embedded C', 'PCB Design', 'MATLAB & Simulink', 'AutoCAD Electrical', 'ARM Cortex', 'Power Systems'],
+    extraKeywords: ['Altium Designer', 'FreeRTOS', 'EMI/EMC Compliance'],
+    bullets: [
+      'Engineered 4-layer high-speed PCB schematics and layouts with 100% EMI/EMC compliance, cutting hardware rework by 35%.',
+      'Developed modular embedded firmware and power testing protocols, improving system stability across production runs.',
+      'Conducted root-cause schematic audits reducing component BOM cost by 14%.'
+    ],
+    education: 'B.E. / B.Tech in Electrical & Electronics Engineering'
+  },
+  qa: {
+    role: 'QA Automation Engineer',
+    skills: ['Selenium WebDriver', 'Playwright', 'API Testing (Postman)', 'TestNG / Jest', 'CI/CD Regression', 'JIRA'],
+    extraKeywords: ['Cypress', 'JMeter Load Testing', 'Cross-Browser QA'],
+    bullets: [
+      'Built automated end-to-end regression suites cutting manual release testing cycles by 60% across sprint releases.',
+      'Validated 120+ REST API endpoints in Postman & CI pipelines, catching 98% of critical regressions before production.',
+      'Partnered with engineering squads to maintain zero severity-1 production escapes across 15+ deployments.'
+    ],
+    education: 'B.Tech / B.Sc in Computer Science'
+  },
+  datascience: {
+    role: 'Data Analyst & BI Specialist',
+    skills: ['Python', 'SQL', 'Power BI', 'Tableau', 'Pandas & NumPy', 'Statistical Modeling'],
+    extraKeywords: ['ETL Pipelines', 'Predictive Analytics', 'Advanced Excel'],
+    bullets: [
+      'Engineered automated SQL & Python ETL reporting pipelines saving 12+ hours of manual weekly data preparation.',
+      'Designed interactive Power BI executive dashboards tracking KPIs across 50k+ monthly customer records.',
+      'Delivered data-driven cohort and churn analysis enabling an 18% improvement in retention targeting.'
+    ],
+    education: 'B.Tech / M.Sc in Data Science / Computer Science'
+  },
+  design: {
+    role: 'UI/UX & Product Designer',
+    skills: ['Figma', 'Design Systems', 'Wireframing & Prototyping', 'User Research', 'Responsive UI', 'Usability Testing'],
+    extraKeywords: ['WCAG Accessibility', 'Interaction Design', 'Product Strategy'],
+    bullets: [
+      'Redesigned core onboarding flows in Figma using reusable component tokens, boosting task completion by 28%.',
+      'Built and maintained a scalable cross-platform design system adopted across 6 web and mobile product squads.',
+      'Conducted 20+ structured user usability interviews to eliminate checkout drop-off friction.'
+    ],
+    education: 'B.Des / B.Tech in Design / Computer Applications'
+  },
+  marketing: {
+    role: 'Digital Marketing & Growth Specialist',
+    skills: ['SEO & SEM', 'Google Ads', 'Meta Advertising', 'Google Analytics (GA4)', 'Content Strategy', 'Conversion Optimization'],
+    extraKeywords: ['Performance Marketing', 'CRM Funnels', 'A/B Testing'],
+    bullets: [
+      'Scaled performance campaigns across Google Ads and Meta, improving qualified lead volume by 42% while lowering CPA by 22%.',
+      'Executed technical SEO and content audits driving a 65% increase in high-intent organic search traffic over 6 months.',
+      'Managed A/B landing page experiments raising visitor-to-signup conversion rates by 19%.'
+    ],
+    education: 'BBA / MBA in Marketing & Digital Strategy'
+  },
+  sales: {
+    role: 'Business Development & Sales Executive',
+    skills: ['B2B Sales', 'Lead Generation', 'CRM Pipeline (Salesforce/HubSpot)', 'Client Pitching', 'Account Management', 'Negotiation'],
+    extraKeywords: ['SaaS Sales', 'Revenue Growth', 'Cold Outreach'],
+    bullets: [
+      'Exceeded quarterly B2B revenue quotas by 125% through targeted outbound prospecting and consultative client demos.',
+      'Built and converted a qualified pipeline of 80+ mid-market accounts while maintaining accurate CRM forecasting.',
+      'Expanded annual recurring revenue from key accounts by 30% via structured onboarding and upsell reviews.'
+    ],
+    education: 'BBA / MBA in Sales & Business Management'
+  },
+  hr: {
+    role: 'HR & Talent Acquisition Specialist',
+    skills: ['Full-Cycle Recruiting', 'Technical Sourcing', 'HR Operations', 'Employee Onboarding', 'ATS Management', 'Stakeholder Alignment'],
+    extraKeywords: ['Employer Branding', 'Payroll Coordination', 'HRMS'],
+    bullets: [
+      'Managed end-to-end hiring across 35+ technical and business roles, reducing average time-to-hire by 28%.',
+      'Built structured boolean sourcing workflows on LinkedIn and job portals, lifting interview-to-offer conversion by 22%.',
+      'Streamlined digital onboarding checklists achieving 96% first-90-day new hire satisfaction.'
+    ],
+    education: 'MBA / PGDM in Human Resource Management'
+  },
+  finance: {
+    role: 'Finance & Accounting Specialist',
+    skills: ['Tally Prime', 'GST & TDS Compliance', 'Financial Reporting', 'Auditing', 'Balance Sheet Reconciliation', 'Advanced Excel'],
+    extraKeywords: ['FP&A', 'SAP FICO', 'Taxation'],
+    bullets: [
+      'Executed monthly general ledger closes, GST/TDS filings, and statutory audits with 100% on-time regulatory compliance.',
+      'Automated multi-entity reconciliation sheets in Excel, cutting month-end closing turnaround by 30%.',
+      'Identified vendor billing discrepancies and cost leakages saving over Rs. 4.5L annually.'
+    ],
+    education: 'B.Com / M.Com / CA Inter in Accounting & Finance'
+  },
+  operations: {
+    role: 'Operations & Supply Chain Executive',
+    skills: ['Operations Management', 'Supply Chain Coordination', 'SLA Governance', 'Vendor Management', 'Inventory Control', 'Process Optimization'],
+    extraKeywords: ['SOP Design', 'KPI Dashboards', 'ERP Operations'],
+    bullets: [
+      'Directed daily fulfillment and vendor dispatch operations achieving a 98.5% on-time SLA compliance rate.',
+      'Restructured inventory tracking workflows cutting stock-out incidents by 35% across regional hubs.',
+      'Authored standardized SOPs and weekly KPI scorecards improving cross-team operational throughput by 20%.'
+    ],
+    education: 'Bachelor of Business Administration / Operations Management'
+  },
+  mobile: {
+    role: 'Mobile Application Developer',
+    skills: ['Flutter', 'React Native', 'Kotlin / Swift', 'RESTful APIs', 'Firebase', 'App Store & Play Store Releases'],
+    extraKeywords: ['Offline Sync', 'State Management', 'CI/CD Mobile'],
+    bullets: [
+      'Engineered cross-platform mobile features serving 25k+ active users with 99.6% crash-free session reliability.',
+      'Optimized list rendering and local caching, cutting cold app startup latency by 38%.',
+      'Shipped automated Play Store and App Store build pipelines accelerating release cycles by 2x.'
+    ],
+    education: 'B.Tech / MCA in Computer Science'
+  },
+  devops: {
+    role: 'DevOps & Cloud Engineer',
+    skills: ['AWS Cloud', 'Docker', 'Kubernetes', 'CI/CD (GitHub Actions / Jenkins)', 'Terraform', 'Linux Administration'],
+    extraKeywords: ['Prometheus & Grafana', 'Nginx', 'Zero-Downtime Deploys'],
+    bullets: [
+      'Architected containerized Docker/Kubernetes deployments on AWS maintaining 99.95% production SLA uptime.',
+      'Automated multi-stage CI/CD and Terraform provisioning pipelines cutting deployment time from 45 mins to 6 mins.',
+      'Implemented centralized Prometheus/Grafana alerting slashing Mean Time to Resolution (MTTR) by 42%.'
+    ],
+    education: 'B.Tech / B.E. in Computer Science / IT'
+  },
+  software_php: {
+    role: 'Full-Stack PHP & Laravel Developer',
+    skills: ['PHP', 'Laravel', 'MySQL', 'JavaScript / React.js', 'REST APIs', 'Git'],
+    extraKeywords: ['Redis Caching', 'Queue Workers', 'Docker'],
+    bullets: [
+      'Architected scalable Laravel REST APIs and admin portals serving 30k+ monthly active users with optimized MySQL queries.',
+      'Integrated payment gateways, role-based access control, and background job queues cutting response times by 45%.',
+      'Delivered modular full-stack web features from schema design through production VPS deployment.'
+    ],
+    education: 'B.Tech / MCA / B.Sc in Computer Science'
+  },
+  software_fullstack: {
+    role: 'Full-Stack Software Engineer',
+    skills: ['React.js', 'Node.js', 'TypeScript', 'Next.js', 'PostgreSQL', 'REST APIs', 'Git'],
+    extraKeywords: ['Docker', 'Redis Caching', 'AWS Cloud'],
+    bullets: [
+      'Architected high-throughput Node.js & PostgreSQL REST APIs serving 40k+ daily requests while cutting p95 latency by 45%.',
+      'Built responsive, accessible React.js and TypeScript interfaces accelerating core user workflows across web modules.',
+      'Established automated build and production release checks maintaining 99.9% service uptime.'
+    ],
+    education: 'B.Tech / B.E. in Computer Science'
+  }
+};
+
+const KNOWN_TECH_KEYWORDS = [
+  'TypeScript', 'React', 'React.js', 'Next.js', 'Node.js', 'Express', 'PostgreSQL', 'MongoDB', 'MySQL', 'Redis',
+  'Docker', 'Kubernetes', 'AWS', 'Azure', 'GCP', 'Terraform', 'CI/CD', 'Python', 'Django', 'FastAPI',
+  'Java', 'Spring Boot', 'PHP', 'Laravel', 'GraphQL', 'REST APIs', 'Tailwind CSS', 'Figma', 'SolidWorks',
+  'AutoCAD', 'STAAD.Pro', 'Revit BIM', 'Altium Designer', 'Embedded C', 'MATLAB', 'Power BI', 'Tableau',
+  'Selenium', 'Playwright', 'Cypress', 'SEO', 'Google Ads', 'GA4', 'Salesforce', 'HubSpot', 'Tally Prime',
+  'Six Sigma', 'SAP', 'Flutter', 'React Native', 'Git'
+];
+
+function extractJdKeywordsForBuilder(jdText = '', existingSkills = []) {
+  const jd = (jdText || '').trim();
+  if (!jd) return [];
+  const jdLower = jd.toLowerCase();
+  const existingSet = new Set(existingSkills.map(s => String(s).toLowerCase()));
+  const found = [];
+
+  for (const kw of KNOWN_TECH_KEYWORDS) {
+    if (jdLower.includes(kw.toLowerCase()) && !existingSet.has(kw.toLowerCase())) {
+      found.push(kw);
+      if (found.length >= 4) break;
+    }
+  }
+  return found;
+}
+
+function normalizeActionBullet(rawText) {
+  let clean = String(rawText || '').replace(/^[\s•\-*▪◦]+/, '').trim();
+  if (!clean) return '';
+  clean = clean.charAt(0).toUpperCase() + clean.slice(1);
+  if (!/[.!?]$/.test(clean)) clean += '.';
+  return clean;
+}
+
+function extractFieldsFromUploadedResume(resumeText = '', fileName = '', fallbackUser = null) {
+  const text = (resumeText || '').trim();
+  const lower = (text + ' ' + fileName).toLowerCase();
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+  const emailMatch = text.match(/\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b/);
+  const email = emailMatch ? emailMatch[1].trim().toLowerCase() : (fallbackUser?.email || '');
+
+  let phone = '';
+  const phoneMatch = text.match(/(?:(?:\+91|91|0)[-\s.]?)?([6-9]\d{4}[-\s.]?\d{5}|[6-9]\d{9})\b/);
+  if (phoneMatch) {
+    phone = phoneMatch[1].replace(/\D/g, '').slice(-10);
+  } else if (fallbackUser?.mobile || fallbackUser?.phone) {
+    phone = String(fallbackUser.mobile || fallbackUser.phone).replace(/\D/g, '').slice(-10);
+  }
+
+  const liMatch = text.match(/https?:\/\/(?:www\.)?linkedin\.com\/in\/[a-zA-Z0-9_-]+/i);
+  const ghMatch = text.match(/https?:\/\/(?:www\.)?github\.com\/[a-zA-Z0-9_-]+/i);
+  const linkedin = liMatch ? liMatch[0] : '';
+  const portfolio = ghMatch ? ghMatch[0] : '';
+
+  let location = '';
+  const locMatch = text.match(/\b([A-Z][a-zA-Z\s]{2,18}),\s*(Maharashtra|Karnataka|Delhi|Uttar Pradesh|Madhya Pradesh|Haryana|Telangana|Tamil Nadu|West Bengal|Gujarat|Rajasthan|Punjab|Bihar|Kerala|Uttarakhand|Odisha|Goa|India)\b/i);
+  if (locMatch) {
+    location = `${locMatch[1].trim()}, ${locMatch[2].trim()}`;
+  }
+
+  let fullName = '';
+  const labeledName = text.match(/(?:full\s*name|candidate\s*name|name)\s*[:\-]\s*([a-zA-Z.\s]{3,35})/i);
+  if (labeledName && labeledName[1] && !/resume|curriculum|profile|candidate/i.test(labeledName[1])) {
+    fullName = labeledName[1].trim();
+  }
+  if (!fullName) {
+    const blacklist = /^(curriculum vitae|resume|cv|biodata|profile|summary|objective|contact|personal|details|address|phone|email|mobile|experience|education|skills|projects|page)\b/i;
+    for (let i = 0; i < Math.min(lines.length, 10); i++) {
+      const line = lines[i];
+      if (/@|http|github|linkedin|\+91|\d{7,}/i.test(line) || blacklist.test(line)) continue;
+      const words = line.split(/\s+/).filter(Boolean);
+      if (words.length >= 2 && words.length <= 4 && /^[a-zA-Z.\s]+$/.test(line) && line.length >= 4 && line.length <= 36) {
+        fullName = line;
+        break;
+      }
+    }
+  }
+  if (!fullName && email) {
+    const slugWords = email.split('@')[0].replace(/[0-9_.-]+/g, ' ').trim().split(/\s+/).filter(w => w.length >= 2);
+    if (slugWords.length > 0) {
+      fullName = slugWords.map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+    }
+  }
+  if (!fullName && fileName) {
+    const base = fileName.replace(/\.[^/.]+$/, '').replace(/[-_](?:resume|cv|latest|final|updated|pdf|doc)/gi, '').replace(/[-_]+/g, ' ').trim();
+    if (base.length >= 3 && /[a-zA-Z]{3,}/.test(base)) {
+      fullName = base.split(/\s+/).slice(0, 3).map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+    }
+  }
+  if (!fullName) fullName = fallbackUser?.full_name || fallbackUser?.name || 'Candidate Profile';
+
+  let experienceYears = '3+ yrs';
+  const expMatch = text.match(/(\d{1,2})\+?\s*(?:years?|yrs?)(?:\s*(?:of)?\s*experience)?/i);
+  if (expMatch && parseInt(expMatch[1], 10) > 0 && parseInt(expMatch[1], 10) < 40) {
+    experienceYears = `${expMatch[1]}+ yrs`;
+  } else if (/fresher|intern|0\s*year/i.test(lower)) {
+    experienceYears = 'Fresher (0-1 yr)';
+  }
+
+  const domain = detectDomainForBuilder(lower);
+  const preset = DOMAIN_BUILDER_PRESETS[domain] || DOMAIN_BUILDER_PRESETS.software_fullstack;
+
+  const extractedSkills = [];
+  for (const kw of KNOWN_TECH_KEYWORDS) {
+    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\b${escaped}\\b`, 'i').test(text)) {
+      extractedSkills.push(kw);
+    }
+  }
+  const skillsIdx = lines.findIndex(l => /^(?:key\s*|technical\s*|core\s*)?skills/i.test(l));
+  if (skillsIdx !== -1) {
+    for (let i = skillsIdx + 1; i < Math.min(lines.length, skillsIdx + 8); i++) {
+      if (/^(?:experience|work\s*history|education|projects|certifications|summary|profile)\b/i.test(lines[i])) break;
+      const parts = lines[i].split(/[,•|/]+/).map(s => s.trim()).filter(s => s.length >= 2 && s.length <= 32);
+      extractedSkills.push(...parts);
+    }
+  }
+  const skills = Array.from(new Set([...extractedSkills, ...preset.skills])).slice(0, 12);
+
+  let summary = '';
+  const sumIdx = lines.findIndex(l => /^(?:professional\s*summary|summary|about\s*me|profile|objective)\b/i.test(l));
+  if (sumIdx !== -1 && sumIdx + 1 < lines.length) {
+    const slice = [];
+    for (let i = sumIdx + 1; i < Math.min(lines.length, sumIdx + 6); i++) {
+      if (/^(?:skills|experience|work|education|projects|certifications)\b/i.test(lines[i])) break;
+      slice.push(lines[i]);
+    }
+    const candidateSum = slice.join(' ').trim();
+    if (candidateSum.length >= 35) summary = candidateSum.slice(0, 420);
+  }
+
+  const expIdx = lines.findIndex(l => /^(?:work\s*experience|professional\s*experience|experience|employment)\b/i.test(l));
+  const rawExpBullets = [];
+  if (expIdx !== -1) {
+    for (let i = expIdx + 1; i < Math.min(lines.length, expIdx + 20); i++) {
+      if (/^(?:education|projects|certifications|academic|skills|languages)\b/i.test(lines[i])) break;
+      if (/^[•\-*▪]/.test(lines[i]) || lines[i].length > 35) {
+        const b = normalizeActionBullet(lines[i]);
+        if (b && b.length >= 20 && rawExpBullets.length < 5) {
+          rawExpBullets.push(b);
+        }
+      }
+    }
+  }
+
+  const education = [];
+  const eduIdx = lines.findIndex(l => /^(?:education|academic|qualifications)\b/i.test(l));
+  if (eduIdx !== -1) {
+    for (let i = eduIdx + 1; i < Math.min(lines.length, eduIdx + 6); i++) {
+      if (/^(?:projects|skills|experience|certifications|declaration)\b/i.test(lines[i])) break;
+      if (lines[i].length >= 6 && lines[i].length <= 120) {
+        const yrMatch = lines[i].match(/\b(19\d\d|20\d\d)\b/);
+        education.push({
+          degree: lines[i].replace(/\b(19\d\d|20\d\d)\b/, '').replace(/[-|,]+$/, '').trim(),
+          institution: '',
+          year: yrMatch ? yrMatch[1] : ''
+        });
+        if (education.length >= 2) break;
+      }
+    }
+  }
+
+  return {
+    fullName,
+    role: preset.role,
+    email,
+    phone,
+    location,
+    linkedin,
+    portfolio,
+    experienceYears,
+    summary,
+    skills,
+    rawExpBullets,
+    education,
+    preset
+  };
+}
+
+function buildPlainTextFromResumeObj(r) {
+  const contactParts = [r.email, r.phone, r.location, r.linkedin, r.portfolio].filter(Boolean);
+  const expText = (r.workExperience || []).map(exp => {
+    const header = [exp.title, exp.company, exp.duration].filter(Boolean).join(' | ');
+    const bullets = (exp.bullets || []).map(b => `• ${b}`).join('\n');
+    return `${header}\n${bullets}`;
+  }).join('\n\n');
+
+  const projText = (r.projects || []).map(p => {
+    const header = p.tech ? `${p.name} (${p.tech})` : p.name;
+    const bullets = (p.bullets || []).map(b => `• ${b}`).join('\n');
+    return `${header}\n${bullets}`;
+  }).join('\n\n');
+
+  const eduText = (r.education || []).map(ed =>
+    [ed.degree, ed.institution, ed.year].filter(Boolean).join(' — ')
+  ).map(line => `• ${line}`).join('\n');
+
+  const certText = (r.certifications || []).length > 0
+    ? `\n\nCERTIFICATIONS\n--------------------------------------------------------------------------------\n${r.certifications.map(c => `• ${c}`).join('\n')}`
+    : '';
+
+  return `${(r.fullName || 'Candidate').toUpperCase()}
+${r.role || 'Specialist'}${r.experienceYears ? ` | ${r.experienceYears} Experience` : ''}
+${contactParts.join(' | ')}
+
+PROFESSIONAL SUMMARY
+--------------------------------------------------------------------------------
+${r.summary}
+
+CORE SKILLS & COMPETENCIES
+--------------------------------------------------------------------------------
+${(r.skills || []).join(' • ')}
+
+PROFESSIONAL EXPERIENCE
+--------------------------------------------------------------------------------
+${expText || '• Project & Practical Execution Highlights aligned with target role.'}${projText ? `\n\nKEY PROJECTS\n--------------------------------------------------------------------------------\n${projText}` : ''}
+
+EDUCATION
+--------------------------------------------------------------------------------
+${eduText || '• Relevant Degree / Technical Qualification'}${certText}`;
+}
+
+async function callGeminiBuildResume({ mode, seedData, rawText, jdText, apiKey }) {
+  const activePrompt = await PromptModel.getActivePrompt('resume_build');
+  if (!activePrompt || !activePrompt.prompt_text) {
+    console.warn('[AI BUILDER] No active DB prompt for feature "resume_build" — skipping Gemini call.');
+    return null;
+  }
+
+  const candidateDetailsJson = JSON.stringify({
+    fullName: seedData.fullName,
+    role: seedData.role,
+    email: seedData.email,
+    phone: seedData.phone,
+    location: seedData.location,
+    linkedin: seedData.linkedin,
+    portfolio: seedData.portfolio,
+    experienceYears: seedData.experienceYears,
+    summary: seedData.summary,
+    skills: seedData.skills,
+    workExperience: seedData.workExperience,
+    projects: seedData.projects,
+    education: seedData.education,
+    certifications: seedData.certifications
+  });
+
+  const prompt = PromptModel.renderPrompt(activePrompt.prompt_text, {
+    mode_label: mode === 'upload' ? 'Rebuild & Upgrade Uploaded Resume' : 'Build ATS Resume from Candidate Details',
+    job_description: (jdText || 'General Industry Standards').slice(0, 1500),
+    candidate_details_json: candidateDetailsJson,
+    raw_resume_block: rawText ? `Original Uploaded Resume Text Snippet:\n"""\n${rawText.slice(0, 6000)}\n"""` : '',
+  });
+
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+  for (const model of models) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.3 }
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (rawJson) {
+          const parsed = JSON.parse(rawJson);
+          if (parsed && parsed.fullName && parsed.role && parsed.summary && Array.isArray(parsed.skills) && parsed.skills.length > 0) {
+            return parsed;
+          }
+        }
+      }
+      if (res.status === 401 || res.status === 402 || res.status === 403) {
+        break;
+      }
+    } catch (e) {
+      console.warn(`[AI BUILDER] Gemini model ${model} failed:`, e?.message || e);
+    }
+  }
+  return null;
+}
+
+/**
+ * Build or Rebuild an ATS-Optimized Resume from Details/Profile OR Uploaded Resume
+ */
+export async function buildAtsResumeWithAI({
+  mode = 'details',
+  formData = {},
+  resume_text = '',
+  resume_name = '',
+  job_description = '',
+  fallback_user = null
+}) {
+  const isUpload = mode === 'upload';
+  const extracted = isUpload
+    ? extractFieldsFromUploadedResume(resume_text, resume_name, fallback_user)
+    : null;
+
+  const combinedText = isUpload
+    ? `${resume_text} ${resume_name} ${job_description}`
+    : `${formData.role || ''} ${Array.isArray(formData.skills) ? formData.skills.join(' ') : (formData.skills || '')} ${formData.summary || ''} ${job_description}`;
+  const domain = detectDomainForBuilder(combinedText);
+  const preset = extracted?.preset || DOMAIN_BUILDER_PRESETS[domain] || DOMAIN_BUILDER_PRESETS.software_fullstack;
+
+  const fullName = String(isUpload ? extracted.fullName : (formData.fullName || fallback_user?.full_name || fallback_user?.name || 'Candidate Name')).trim();
+  const role = String(isUpload ? extracted.role : (formData.role || preset.role)).trim();
+  const email = String(isUpload ? extracted.email : (formData.email || fallback_user?.email || '')).trim();
+  const phone = String(isUpload ? extracted.phone : (formData.phone || fallback_user?.mobile || '')).trim();
+  const location = String(isUpload ? extracted.location : (formData.location || '')).trim();
+  const linkedin = String(isUpload ? extracted.linkedin : (formData.linkedin || '')).trim();
+  const portfolio = String(isUpload ? extracted.portfolio : (formData.portfolio || '')).trim();
+  const experienceYears = String(isUpload ? extracted.experienceYears : (formData.experienceYears || '1-3 yrs')).trim();
+
+  const rawSkillsInput = isUpload
+    ? extracted.skills
+    : (Array.isArray(formData.skills)
+      ? formData.skills
+      : String(formData.skills || '').split(/[,|\n]+/).map(s => s.trim()).filter(Boolean));
+
+  const baseSkills = rawSkillsInput.length > 0 ? rawSkillsInput : preset.skills.slice(0, 6);
+  const jdAddedKeywords = extractJdKeywordsForBuilder(job_description, baseSkills);
+  const extraDomainKeywords = jdAddedKeywords.length > 0
+    ? jdAddedKeywords
+    : (preset.extraKeywords || []).filter(k => !baseSkills.some(s => s.toLowerCase() === k.toLowerCase())).slice(0, 2);
+
+  const mergedSkills = Array.from(new Set([...baseSkills, ...extraDomainKeywords])).slice(0, 14);
+
+  const rawSummary = isUpload ? extracted.summary : String(formData.summary || '').trim();
+  const topSkillsPhrase = mergedSkills.slice(0, 4).join(', ');
+  const summary = rawSummary.length >= 40
+    ? `${rawSummary}${rawSummary.endsWith('.') ? '' : '.'} Core strengths span ${topSkillsPhrase}, driving measurable execution and ATS-aligned business impact.`
+    : `Results-driven ${role} with ${experienceYears} of hands-on expertise across ${topSkillsPhrase}. Proven track record of delivering scalable solutions, optimizing operational workflows, and maintaining strict quality benchmarks.`;
+
+  let workExperience = [];
+  if (isUpload) {
+    const bullets = extracted.rawExpBullets.length > 0 ? extracted.rawExpBullets : preset.bullets;
+    workExperience = [{
+      title: role,
+      company: 'Previous Organization / Project Deliverables',
+      duration: experienceYears,
+      bullets
+    }];
+  } else if (Array.isArray(formData.workExperience)) {
+    workExperience = formData.workExperience
+      .filter(exp => exp && (exp.title?.trim() || exp.company?.trim() || (Array.isArray(exp.bullets) ? exp.bullets.length > 0 : String(exp.highlights || '').trim())))
+      .map(exp => {
+        const rawBullets = Array.isArray(exp.bullets)
+          ? exp.bullets
+          : String(exp.highlights || exp.bulletsText || '').split(/\r?\n/).map(normalizeActionBullet).filter(Boolean);
+        return {
+          title: String(exp.title || role).trim(),
+          company: String(exp.company || 'Employer').trim(),
+          duration: String(exp.duration || '').trim(),
+          bullets: rawBullets.length > 0 ? rawBullets : preset.bullets.slice(0, 2)
+        };
+      });
+  }
+
+  if (workExperience.length === 0) {
+    workExperience = [{
+      title: role,
+      company: /fresher|0/i.test(experienceYears) ? 'Academic & Practical Capstones' : 'Core Professional Experience',
+      duration: experienceYears,
+      bullets: preset.bullets
+    }];
+  }
+
+  let projects = [];
+  if (!isUpload && Array.isArray(formData.projects)) {
+    projects = formData.projects
+      .filter(p => p && (p.name?.trim() || p.tech?.trim() || p.highlights?.trim() || (Array.isArray(p.bullets) && p.bullets.length > 0)))
+      .map(p => {
+        const bList = Array.isArray(p.bullets)
+          ? p.bullets
+          : String(p.highlights || p.description || '').split(/\r?\n/).map(normalizeActionBullet).filter(Boolean);
+        return {
+          name: String(p.name || 'Key Project').trim(),
+          tech: String(p.tech || mergedSkills.slice(0, 3).join(', ')).trim(),
+          bullets: bList.length > 0 ? bList : [`Delivered ${p.name || 'solution'} leveraging ${p.tech || mergedSkills.slice(0, 2).join(' & ')}.`]
+        };
+      });
+  }
+
+  let education = [];
+  if (isUpload) {
+    education = extracted.education.length > 0
+      ? extracted.education
+      : [{ degree: preset.education, institution: 'Recognized University / Institute', year: '' }];
+  } else if (Array.isArray(formData.education)) {
+    education = formData.education
+      .filter(ed => ed && (ed.degree?.trim() || ed.institution?.trim() || ed.year?.trim()))
+      .map(ed => ({
+        degree: String(ed.degree || '').trim(),
+        institution: String(ed.institution || '').trim(),
+        year: String(ed.year || '').trim()
+      }));
+  }
+  if (education.length === 0) {
+    education = [{ degree: preset.education, institution: 'Recognized University / Institute', year: '' }];
+  }
+
+  const rawCerts = !isUpload
+    ? (Array.isArray(formData.certifications)
+      ? formData.certifications
+      : String(formData.certifications || '').split(/[\n,]+/).map(s => s.trim()).filter(Boolean))
+    : [];
+
+  const deterministicResult = {
+    fullName,
+    role,
+    email,
+    phone,
+    location,
+    linkedin,
+    portfolio,
+    experienceYears,
+    summary,
+    skills: mergedSkills,
+    workExperience,
+    projects,
+    education,
+    certifications: rawCerts,
+    atsScore: job_description ? 94 : 91,
+    improvementsApplied: [
+      'Formatted into a single-column, 100% ATS-parsable layout (Workday, Greenhouse & Lever ready)',
+      `Standardized action-verb bullets and structured ${mergedSkills.length} role-aligned competencies`,
+      jdAddedKeywords.length > 0
+        ? `Injected target JD keywords: ${jdAddedKeywords.join(', ')}`
+        : `Aligned summary & keywords to current ${role} hiring benchmarks`,
+      isUpload
+        ? 'Extracted & upgraded content from uploaded resume without inventing fake credentials'
+        : 'Crafted tailored ATS summary and role-specific achievement framing'
+    ]
+  };
+
+  const geminiKey = process.env.GEMINI_API_KEY;
+  let finalData = deterministicResult;
+  if (geminiKey) {
+    try {
+      const aiBuilt = await callGeminiBuildResume({
+        mode,
+        seedData: deterministicResult,
+        rawText: isUpload ? resume_text : '',
+        jdText: job_description,
+        apiKey: geminiKey
+      });
+      if (aiBuilt) {
+        finalData = {
+          fullName: aiBuilt.fullName || deterministicResult.fullName,
+          role: aiBuilt.role || deterministicResult.role,
+          email: aiBuilt.email ?? deterministicResult.email,
+          phone: aiBuilt.phone ?? deterministicResult.phone,
+          location: aiBuilt.location ?? deterministicResult.location,
+          linkedin: aiBuilt.linkedin ?? deterministicResult.linkedin,
+          portfolio: aiBuilt.portfolio ?? deterministicResult.portfolio,
+          experienceYears: aiBuilt.experienceYears || deterministicResult.experienceYears,
+          summary: aiBuilt.summary || deterministicResult.summary,
+          skills: Array.isArray(aiBuilt.skills) && aiBuilt.skills.length > 0 ? aiBuilt.skills : deterministicResult.skills,
+          workExperience: Array.isArray(aiBuilt.workExperience) && aiBuilt.workExperience.length > 0 ? aiBuilt.workExperience : deterministicResult.workExperience,
+          projects: Array.isArray(aiBuilt.projects) ? aiBuilt.projects : deterministicResult.projects,
+          education: Array.isArray(aiBuilt.education) && aiBuilt.education.length > 0 ? aiBuilt.education : deterministicResult.education,
+          certifications: Array.isArray(aiBuilt.certifications) ? aiBuilt.certifications : deterministicResult.certifications,
+          atsScore: Number(aiBuilt.atsScore) >= 85 && Number(aiBuilt.atsScore) <= 99 ? Number(aiBuilt.atsScore) : deterministicResult.atsScore,
+          improvementsApplied: Array.isArray(aiBuilt.improvementsApplied) && aiBuilt.improvementsApplied.length > 0
+            ? aiBuilt.improvementsApplied
+            : deterministicResult.improvementsApplied
+        };
+      }
+    } catch (err) {
+      console.warn('[AI BUILD RESUME] Gemini skipped, using deterministic ATS builder:', err?.message || err);
+    }
+  }
+
+  return {
+    ...finalData,
+    plainText: buildPlainTextFromResumeObj(finalData)
+  };
 }

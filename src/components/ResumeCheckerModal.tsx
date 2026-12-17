@@ -4,6 +4,8 @@
  */
 
 import React, { useState } from 'react';
+import '../styles/authAndModals.css';
+import { LucoBrand } from './LucoLogo';
 
 interface ResumeCheckerModalProps {
   isOpen: boolean;
@@ -88,9 +90,8 @@ React, JavaScript (ES6+), TypeScript, Tailwind CSS, HTML/CSS, Git, REST APIs, Fi
         </button>
 
         <header className="hero-auth" style={{ paddingBottom: '16px' }}>
-          <div className="brand">
-            <span className="brand-mark">L</span>
-            <span className="brand-name">LucoHire Scanner</span>
+          <div style={{ marginBottom: 8 }}>
+            <LucoBrand variant="dark" size="md" />
           </div>
           <h1 style={{ fontSize: '20px' }}>Free ATS Resume Scanner</h1>
           <p>Find out why your applications go unanswered and get a personalized 5-step fix.</p>

@@ -30,7 +30,25 @@ export const getAllPlans = async (req, res) => {
 };
 
 export const createPlan = async (req, res) => {
-  const { name, category, price_amount, price_unit, total_uses, description, features, badge, cta_text, why_text, is_popular, is_active, sort_order } = req.body || {};
+  const {
+    name,
+    category,
+    price_amount,
+    price_unit,
+    total_uses,
+    description,
+    features,
+    badge,
+    cta_text,
+    why_text,
+    is_popular,
+    is_active,
+    sort_order,
+    country_prices,
+    cv_limit,
+    is_custom,
+    is_boost_plan,
+  } = req.body || {};
 
   if (!name || typeof name !== 'string' || !name.trim()) {
     return res.status(400).json({ error: 'Plan name is required.' });
@@ -55,7 +73,7 @@ export const createPlan = async (req, res) => {
     category: planCategory,
     price_amount: price_amount.trim(),
     price_unit: (price_unit || 'one-time').trim(),
-    total_uses: Number(total_uses) || 5,
+    total_uses: total_uses !== undefined ? Math.max(0, Number(total_uses) || 0) : 5,
     description: (description || '').trim(),
     features: parsedFeatures,
     badge: (badge || '').trim(),
@@ -64,6 +82,10 @@ export const createPlan = async (req, res) => {
     is_popular: Boolean(is_popular),
     is_active: is_active !== undefined ? Boolean(is_active) : true,
     sort_order: Number(sort_order) || 0,
+    country_prices: country_prices && typeof country_prices === 'object' ? country_prices : {},
+    cv_limit: Math.max(0, Number(cv_limit) || 0),
+    is_custom: Boolean(is_custom),
+    is_boost_plan: Boolean(is_boost_plan),
   });
 
   res.status(201).json({
@@ -85,14 +107,32 @@ export const updatePlan = async (req, res) => {
     return res.status(404).json({ error: 'Plan not found.' });
   }
 
-  const { name, category, price_amount, price_unit, total_uses, description, features, badge, cta_text, why_text, is_popular, is_active, sort_order } = req.body || {};
+  const {
+    name,
+    category,
+    price_amount,
+    price_unit,
+    total_uses,
+    description,
+    features,
+    badge,
+    cta_text,
+    why_text,
+    is_popular,
+    is_active,
+    sort_order,
+    country_prices,
+    cv_limit,
+    is_custom,
+    is_boost_plan,
+  } = req.body || {};
 
   const updates = {};
   if (name !== undefined) updates.name = String(name).trim();
   if (category !== undefined) updates.category = String(category).trim();
   if (price_amount !== undefined) updates.price_amount = String(price_amount).trim();
   if (price_unit !== undefined) updates.price_unit = String(price_unit).trim();
-  if (total_uses !== undefined) updates.total_uses = Number(total_uses) || 0;
+  if (total_uses !== undefined) updates.total_uses = Math.max(0, Number(total_uses) || 0);
   if (description !== undefined) updates.description = String(description).trim();
   if (badge !== undefined) updates.badge = String(badge).trim();
   if (cta_text !== undefined) updates.cta_text = String(cta_text).trim();
@@ -100,6 +140,10 @@ export const updatePlan = async (req, res) => {
   if (is_popular !== undefined) updates.is_popular = Boolean(is_popular);
   if (is_active !== undefined) updates.is_active = Boolean(is_active);
   if (sort_order !== undefined) updates.sort_order = Number(sort_order);
+  if (country_prices !== undefined && typeof country_prices === 'object') updates.country_prices = country_prices;
+  if (cv_limit !== undefined) updates.cv_limit = Math.max(0, Number(cv_limit) || 0);
+  if (is_custom !== undefined) updates.is_custom = Boolean(is_custom);
+  if (is_boost_plan !== undefined) updates.is_boost_plan = Boolean(is_boost_plan);
 
   if (features !== undefined) {
     if (Array.isArray(features)) {

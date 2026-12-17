@@ -1,15 +1,20 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __envDir = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.resolve(__envDir, '../../.env') });
 
 function getDatabaseUrl() {
   const envUrl = (process.env.DATABASE_URL || '').trim();
-  const fallback = 'postgresql://postgres.mmwirkaraakfmazqgagy:5lOBEPh0zxDn4rsM@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres';
+  const fallback = 'postgresql://postgres.mmwirkaraakfmazqgagy:5lOBEPh0zxDn4rsM@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres';
   if (!envUrl) return fallback;
   try {
     const parsed = new URL(envUrl);
     if (
       !parsed.hostname ||
       parsed.hostname === 'base' ||
-      !parsed.hostname.includes('.') ||
+      (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost') ||
       (parsed.hostname.startsWith('db.') && parsed.hostname.endsWith('.supabase.co'))
     ) {
       console.warn(`[DB CONFIG] Invalid or IPv6 DATABASE_URL hostname "${parsed.hostname}". Using verified Supabase IPv4 pooler.`);
@@ -39,5 +44,19 @@ export const env = {
   razorpay: {
     keyId: process.env.RAZORPAY_KEY_ID || 'rzp_live_TwQkwrg2UgCNh1',
     keySecret: process.env.RAZORPAY_KEY_SECRET || 'yFgnRf0VmGbjpsFR5ropYYrb',
+  },
+  oauth: {
+    google: {
+      clientId: (process.env.GOOGLE_CLIENT_ID || '229774911337-cs1qkiri0q3bhdcpi7bqbqiaj0thqe4q.apps.googleusercontent.com').replace(/^"|"$/g, '').trim(),
+      clientSecret: (process.env.GOOGLE_CLIENT_SECRET || '').replace(/^"|"$/g, '').trim(),
+    },
+    facebook: {
+      appId: (process.env.FACEBOOK_APP_ID || '').replace(/^"|"$/g, '').trim(),
+      appSecret: (process.env.FACEBOOK_APP_SECRET || '').replace(/^"|"$/g, '').trim(),
+    },
+    linkedin: {
+      clientId: (process.env.LINKEDIN_CLIENT_ID || '').replace(/^"|"$/g, '').trim(),
+      clientSecret: (process.env.LINKEDIN_CLIENT_SECRET || '').replace(/^"|"$/g, '').trim(),
+    },
   },
 };

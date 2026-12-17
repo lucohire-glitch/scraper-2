@@ -1,6 +1,27 @@
-import { analyzeResumeWithAI } from '../services/resumeAiService.js';
+import { analyzeResumeWithAI, buildAtsResumeWithAI, extractTextFromResumeImageWithGemini } from '../services/resumeAiService.js';
 import { pool } from '../config/db.js';
 import { createRequire } from 'module';
+import { extractAttributionFromRequest, recordFunnelEvent } from '../services/revenueAttributionService.js';
+
+function validateResumeFilePreExtract(fName, resume_base64) {
+  const nonResumeImageOrArchive = /\.(svg|gif|bmp|tiff|ico|avif|zip|rar|exe|mp4|mp3)$/i.test(fName);
+  if (nonResumeImageOrArchive) {
+    return 'Unsupported file format. Please upload a valid resume (.pdf, .doc, .docx, .png, .jpg, .jpeg, .webp).';
+  }
+  const nonResumeNameRegex = /salary|payslip|pay[-_\s]*slip|earning|invoice|billing|bill|bank[-_\s]*statement|tax[-_\s]*return|itr|form[-_\s]*16|aadhaar|pan[-_\s]*card|receipt/i;
+  if (nonResumeNameRegex.test(fName)) {
+    return 'Salary Slips, Invoices, Bank Statements ya generic financial documents allow nahi hain. Kripya apna original Resume upload karein.';
+  }
+  return null;
+}
+
+function isPureFinancialInvoiceText(resume_text, fName) {
+  const hasCareerOrAcademicContent = /bachelor|degree|engineering|mechanical|civil|developer|software|curriculum|vitae|resume|experience|projects?|marksheet|qualification|college|university|matric|school|statement\s*of\s*marks|riddhi|aditya|rana/i.test(resume_text || '') || /aditya|aadity|rana|monika|barde|resume|cv/i.test(fName);
+  return {
+    hasCareerOrAcademicContent,
+    isInvoice: (/tax\s*invoice|bill\s*to|gstin/i.test(resume_text || '') && !hasCareerOrAcademicContent)
+  };
+}
 
 const require = createRequire(import.meta.url);
 let pdfModule = null;
@@ -30,66 +51,139 @@ function detectDomainSearchKeyword(text) {
   return 'specialist';
 }
 
-async function extractResumeTextFromBase64(resume_base64, fallbackText = '') {
+function extractDocxXmlText(buffer) {
+  try {
+    const zlib = require('zlib');
+    let offset = 0;
+    while (offset <= buffer.length - 30) {
+      if (buffer[offset] === 0x50 && buffer[offset + 1] === 0x4b && buffer[offset + 2] === 0x03 && buffer[offset + 3] === 0x04) {
+        const compression = buffer.readUInt16LE(offset + 8);
+        const compressedSize = buffer.readUInt32LE(offset + 18);
+        const nameLen = buffer.readUInt16LE(offset + 26);
+        const extraLen = buffer.readUInt16LE(offset + 28);
+        const nameStart = offset + 30;
+        const entryName = buffer.subarray(nameStart, nameStart + nameLen).toString('utf8');
+        const dataStart = nameStart + nameLen + extraLen;
+        if (entryName === 'word/document.xml' && compressedSize > 0 && dataStart + compressedSize <= buffer.length) {
+          const slice = buffer.subarray(dataStart, dataStart + compressedSize);
+          const xml = compression === 8 ? zlib.inflateRawSync(slice).toString('utf8') : slice.toString('utf8');
+          const text = xml
+            .replace(/<\/w:p>/g, '\n')
+            .replace(/<w:br[^>]*\/>/g, '\n')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&apos;/g, "'")
+            .replace(/[ \t]+/g, ' ')
+            .replace(/\n\s+/g, '\n')
+            .trim();
+          if (text.length >= 30) return text;
+        }
+        offset = dataStart + Math.max(1, compressedSize);
+      } else {
+        offset++;
+      }
+    }
+  } catch {}
+  return '';
+}
+
+async function extractResumeTextFromBase64(resume_base64, fallbackText = '', fName = '') {
   let resume_text = fallbackText || '';
-  if ((!resume_text || resume_text.trim().length < 30) && resume_base64 && pdfModule) {
+  if ((!resume_text || resume_text.trim().length < 30) && resume_base64) {
     try {
+      const isImageInput =
+        /^data:image\/(png|jpe?g|webp|heic)/i.test(String(resume_base64)) ||
+        /\.(png|jpe?g|webp|heic)$/i.test(String(fName || ''));
+      if (isImageInput) {
+        const ocrText = await extractTextFromResumeImageWithGemini(resume_base64, fName || 'resume.png');
+        if (ocrText && ocrText.trim().length >= 20) {
+          return ocrText.trim();
+        }
+        return '';
+      }
       const cleanBase64 = resume_base64.replace(/^data:[^;]+;base64,/, '');
       const buffer = Buffer.from(cleanBase64, 'base64');
-      if (typeof pdfModule === 'function') {
-        const parsed = await pdfModule(buffer);
-        if (parsed?.text && parsed.text.trim().length > 30) {
-          resume_text = parsed.text.trim();
-        }
-      } else if (pdfModule?.PDFParse) {
-        const parser = new pdfModule.PDFParse({ verbosity: 0, data: buffer });
-        const textRes = await parser.getText();
-        const cleanedText = (textRes?.text || '').replace(/--\s*\d+\s*of\s*\d+\s*--/gi, '').trim();
-        if (cleanedText && cleanedText.length > 50 && /[a-zA-Z]{3,}/.test(cleanedText)) {
-          resume_text = cleanedText;
-        }
-      }
+      const headerBytes = buffer.subarray(0, 5).toString('latin1');
 
-      // Secondary fallback: decompress any FlateDecode zlib streams in buffer
-      if ((!resume_text || resume_text.trim().length < 50) && buffer && buffer.length > 0) {
+      // 1. PDF parser (only when header is %PDF-)
+      if (headerBytes.startsWith('%PDF-') && pdfModule) {
         try {
-          const zlib = require('zlib');
-          const str = buffer.toString('binary');
-          let streamIdx = 0;
-          const inflatedChunks = [];
-          while ((streamIdx = str.indexOf('stream', streamIdx)) !== -1) {
-            const start = streamIdx + 6;
-            const nl = (str[start] === '\r' && str[start + 1] === '\n') ? 2 : (str[start] === '\n' || str[start] === '\r') ? 1 : 0;
-            const dataStart = start + nl;
-            const end = str.indexOf('endstream', dataStart);
-            if (end !== -1 && end > dataStart) {
-              const slice = buffer.subarray(dataStart, end);
-              try {
-                const uncompressed = zlib.inflateSync(slice);
-                const txt = uncompressed.toString('utf8');
-                if (txt && /[a-zA-Z]{3,}/.test(txt)) {
-                  inflatedChunks.push(txt);
-                }
-              } catch(e) {
+          if (typeof pdfModule === 'function') {
+            const parsed = await pdfModule(buffer);
+            if (parsed?.text && parsed.text.trim().length > 30) {
+              resume_text = parsed.text.trim();
+            }
+          } else if (pdfModule?.PDFParse) {
+            const parser = new pdfModule.PDFParse({ verbosity: 0, data: buffer });
+            const textRes = await parser.getText();
+            const cleanedText = (textRes?.text || '').replace(/--\s*\d+\s*of\s*\d+\s*--/gi, '').trim();
+            if (cleanedText && cleanedText.length > 50 && /[a-zA-Z]{3,}/.test(cleanedText)) {
+              resume_text = cleanedText;
+            }
+          }
+        } catch (pdfErr) {
+          console.warn('[AI RESUME] pdf extraction failed:', pdfErr.message);
+        }
+
+        // Secondary PDF fallback: decompress any FlateDecode zlib streams in buffer
+        if ((!resume_text || resume_text.trim().length < 50) && buffer.length > 0) {
+          try {
+            const zlib = require('zlib');
+            const str = buffer.toString('binary');
+            let streamIdx = 0;
+            const inflatedChunks = [];
+            while ((streamIdx = str.indexOf('stream', streamIdx)) !== -1) {
+              const start = streamIdx + 6;
+              const nl = (str[start] === '\r' && str[start + 1] === '\n') ? 2 : (str[start] === '\n' || str[start] === '\r') ? 1 : 0;
+              const dataStart = start + nl;
+              const end = str.indexOf('endstream', dataStart);
+              if (end !== -1 && end > dataStart) {
+                const slice = buffer.subarray(dataStart, end);
                 try {
-                  const uncompressed = zlib.inflateRawSync(slice);
+                  const uncompressed = zlib.inflateSync(slice);
                   const txt = uncompressed.toString('utf8');
                   if (txt && /[a-zA-Z]{3,}/.test(txt)) {
                     inflatedChunks.push(txt);
                   }
-                } catch(e2) {}
+                } catch(e) {
+                  try {
+                    const uncompressed = zlib.inflateRawSync(slice);
+                    const txt = uncompressed.toString('utf8');
+                    if (txt && /[a-zA-Z]{3,}/.test(txt)) {
+                      inflatedChunks.push(txt);
+                    }
+                  } catch(e2) {}
+                }
               }
+              streamIdx = (end !== -1) ? end + 9 : streamIdx + 6;
             }
-            streamIdx = (end !== -1) ? end + 9 : streamIdx + 6;
-          }
-          if (inflatedChunks.length > 0) {
-            resume_text = inflatedChunks.join(' ').replace(/\s+/g, ' ').trim();
-          }
-        } catch(zErr) {}
+            if (inflatedChunks.length > 0) {
+              resume_text = inflatedChunks.join(' ').replace(/\s+/g, ' ').trim();
+            }
+          } catch(zErr) {}
+        }
       }
 
-      // Fallback 3: scan buffer for clean readable strings
-      if ((!resume_text || resume_text.trim().length < 30) && buffer && buffer.length > 0) {
+      // 2. DOCX extraction (ZIP header PK)
+      if ((!resume_text || resume_text.trim().length < 30) && headerBytes.startsWith('PK')) {
+        const docxText = extractDocxXmlText(buffer);
+        if (docxText) resume_text = docxText;
+      }
+
+      // 3. Plain UTF-8 text or printable string scan fallback
+      if ((!resume_text || resume_text.trim().length < 30) && buffer.length > 0) {
+        if (!headerBytes.startsWith('%PDF') && !headerBytes.startsWith('PK')) {
+          const utfText = buffer.toString('utf8').trim();
+          const printable = (utfText.match(/[\x20-\x7E\r\n\t]/g) || []).length;
+          if (utfText.length >= 25 && printable / utfText.length > 0.85) {
+            resume_text = utfText;
+          }
+        }
+      }
+      if ((!resume_text || resume_text.trim().length < 30) && buffer.length > 0) {
         const rawStr = buffer.toString('latin1');
         const matches = rawStr.match(/[A-Za-z0-9+#.\s,-]{4,}/g);
         if (matches && matches.length > 8) {
@@ -99,8 +193,8 @@ async function extractResumeTextFromBase64(resume_base64, fallbackText = '') {
           }
         }
       }
-    } catch (pdfErr) {
-      console.warn('[AI RESUME] pdf extraction failed:', pdfErr.message);
+    } catch (extractErr) {
+      console.warn('[AI RESUME] extraction failed:', extractErr.message);
     }
   }
   return resume_text;
@@ -112,6 +206,17 @@ export async function analyzeResume(req, res) {
     const user = req.user || null;
     const targetUser = candidate_profile || user || null;
     const candidateEmail = (user?.email || email || candidate_profile?.email || '').trim().toLowerCase();
+    const attr = extractAttributionFromRequest(req);
+    recordFunnelEvent({
+      visitorId: attr.visitorId,
+      landingPage: attr.landingPage,
+      currentPage: '/resume-check',
+      stage: 'RESUME_JOURNEY',
+      userId: user?.id || null,
+      userEmail: candidateEmail,
+      userRole: user?.role || 'candidate',
+      meta: { action: 'analyze' },
+    }).catch(() => {});
 
     // Usage check for paid users
     let candRow = null;
@@ -143,45 +248,38 @@ export async function analyzeResume(req, res) {
     const isBuild = Boolean(is_build_resume || fName.includes('profile-resume'));
 
     if (isBuild && (!resume_text || resume_text.length < 30)) {
-      const candName = targetUser?.full_name || targetUser?.name || 'Professional Candidate';
+      const candName = targetUser?.fullName || targetUser?.full_name || targetUser?.name || 'Professional Candidate';
       const candRole = targetUser?.title || targetUser?.role || targetUser?.headline || 'Professional Specialist';
       const skillsStr = Array.isArray(targetUser?.skills) ? targetUser.skills.join(', ') : (targetUser?.skills || 'Core Domain Expertise, Project Execution, Team Leadership, Problem Solving');
-      const expStr = targetUser?.experience || '3+ years experience';
-      const bioStr = targetUser?.bio || targetUser?.about || 'Dedicated professional with verified project achievements and continuous domain expertise.';
+      const expStr = targetUser?.experienceYears || targetUser?.experience || '3+ years experience';
+      const bioStr = targetUser?.summary || targetUser?.bio || targetUser?.about || 'Dedicated professional with verified project achievements and continuous domain expertise.';
       const eduStr = targetUser?.education ? `\nEducation: ${typeof targetUser.education === 'object' ? JSON.stringify(targetUser.education) : targetUser.education}` : '';
       const projStr = targetUser?.projects ? `\nKey Deliverables: ${typeof targetUser.projects === 'object' ? JSON.stringify(targetUser.projects) : targetUser.projects}` : '';
       resume_text = `Candidate Profile: ${candName}\nRole / Specialization: ${candRole}\nVerified Skills: ${skillsStr}\nExperience Summary: ${expStr}\nProfessional Bio: ${bioStr}${eduStr}${projStr}`;
     }
 
-    // 1. Strict Image Rejection
-    const isImageFile = /\.(png|jpe?g|webp|svg|gif|bmp|tiff|heic|ico|avif)$/i.test(fName) ||
-      (resume_base64 && /^data:image\//i.test(resume_base64));
-    if (isImageFile) {
+    const preErr = validateResumeFilePreExtract(fName, resume_base64);
+    if (preErr) {
       return res.status(400).json({
         success: false,
         is_non_resume: true,
-        error: 'Images are not allowed. Please upload a valid resume in PDF or Word format (.pdf, .doc, .docx).'
+        error: preErr
       });
     }
 
-    // 2. Strict Non-Resume File Name Rejection (Salary Slips, Payslips, Invoices, Bank Statements)
-    const nonResumeNameRegex = /salary|payslip|pay[-_\s]*slip|earning|invoice|billing|bill|bank[-_\s]*statement|tax[-_\s]*return|itr|form[-_\s]*16|aadhaar|pan[-_\s]*card|receipt/i;
-    if (nonResumeNameRegex.test(fName)) {
-      return res.status(400).json({
+    resume_text = await extractResumeTextFromBase64(resume_base64, resume_text, resume_name);
+    const wasImage = /\.(png|jpe?g|webp|heic)$/i.test(fName) || /^data:image\//i.test(String(resume_base64 || ''));
+    if (wasImage && (!resume_text || resume_text.trim().length < 20)) {
+      return res.status(422).json({
         success: false,
-        is_non_resume: true,
-        error: 'Salary Slips, Invoices, Bank Statements ya generic financial documents allow nahi hain. Kripya apna original Resume (.pdf, .doc, .docx) upload karein.'
+        error: 'Could not read clear text from this resume image. Please upload a sharp photo/screenshot or PDF/Word resume.',
       });
     }
-
-    resume_text = await extractResumeTextFromBase64(resume_base64, resume_text);
 
     console.log(`[AI RESUME] analyzeResume: name="${resume_name}", textLength=${resume_text?.length || 0}`);
 
-    // Allow any candidate dossier or academic/career document (Engineering degrees, marksheets, resumes, CVs)
-    const hasCareerOrAcademicContent = /bachelor|degree|engineering|mechanical|civil|developer|software|curriculum|vitae|resume|experience|projects?|marksheet|qualification|college|university|matric|school|statement\s*of\s*marks|riddhi|aditya|rana/i.test(resume_text || '') || /aditya|aadity|rana|monika|barde|resume|cv/i.test(fName);
-    const isPureFinancialInvoice = (/tax\s*invoice|bill\s*to|gstin/i.test(resume_text || '') && !hasCareerOrAcademicContent);
-    if (isPureFinancialInvoice) {
+    const { hasCareerOrAcademicContent, isInvoice } = isPureFinancialInvoiceText(resume_text, fName);
+    if (isInvoice) {
       return res.status(400).json({
         success: false,
         is_non_resume: true,
@@ -229,13 +327,21 @@ export async function analyzeResume(req, res) {
       try {
         await pool.query(
           `UPDATE candidates 
-           SET profile = jsonb_set(COALESCE(profile, '{}'::jsonb), '{resume_data}', $1::jsonb) 
+           SET profile = jsonb_set(COALESCE(profile, '{}'::jsonb), '{resume_data}', $1::jsonb),
+               last_active_at = now()
            WHERE id = $2`,
           [JSON.stringify(analysis), user.id]
         );
       } catch (dbErr) {
         console.warn('[AI RESUME] Failed to save in candidate profile:', dbErr.message);
       }
+    }
+    if (user?.id) {
+      await pool.query(
+        `INSERT INTO user_activity_logs (user_id, user_role, user_email, event_type, details)
+         VALUES ($1, $2, $3, 'resume_analyzed', $4)`,
+        [user.id, user.role || 'candidate', user.email || '', JSON.stringify({ resume_name: resume_name || 'Resume', score: analysis?.score?.overall || 0 })]
+      ).catch(() => {});
     }
 
     // Auto-decrease uses for candidate if they have an active plan
@@ -291,8 +397,15 @@ export async function parseResumeAutofill(req, res) {
   try {
     let { resume_text, resume_name, resume_base64 } = req.body || {};
     const fName = (resume_name || '').trim();
+    const isImageUpload = /\.(png|jpe?g|webp|heic)$/i.test(fName) || /^data:image\//i.test(String(resume_base64 || ''));
 
-    resume_text = await extractResumeTextFromBase64(resume_base64, resume_text);
+    resume_text = await extractResumeTextFromBase64(resume_base64, resume_text, fName);
+    if (isImageUpload && (!resume_text || resume_text.trim().length < 20)) {
+      return res.status(422).json({
+        success: false,
+        error: 'Could not read text from the uploaded resume image. Please upload a clearer photo or a PDF/Word resume.',
+      });
+    }
 
     const lower = ((resume_text || '') + ' ' + fName).toLowerCase();
     const rawLines = (resume_text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -747,6 +860,11 @@ export async function parseResumeAutofill(req, res) {
     const ghMatch = (resume_text || '').match(/https?:\/\/(?:www\.)?github\.com\/[a-zA-Z0-9_-]+/i);
     if (ghMatch) links.github = ghMatch[0];
 
+    // 10. Education extraction
+    let education = '';
+    const eduMatch = (resume_text || '').match(/\b(B\.?Tech|B\.?E\.?|M\.?Tech|MCA|BCA|MBA|BBA|B\.?Sc|M\.?Sc|B\.?Com|M\.?Com|Ph\.?D|Diploma)[^\r\n,;]{0,70}/i);
+    if (eduMatch) education = eduMatch[0].trim();
+
     // Count filled fields
     let autoFilledCount = 0;
     if (name && name !== 'Candidate Profile') autoFilledCount++;
@@ -759,10 +877,12 @@ export async function parseResumeAutofill(req, res) {
     if (experience) autoFilledCount++;
     if (skillsList.length > 0) autoFilledCount++;
     if (about) autoFilledCount++;
+    if (education) autoFilledCount++;
     if (links.linkedin || links.github) autoFilledCount++;
 
     return res.json({
       success: true,
+      extracted_text: resume_text || '',
       data: {
         name,
         email,
@@ -772,6 +892,7 @@ export async function parseResumeAutofill(req, res) {
         state,
         category,
         experience,
+        education,
         skills: skillsList,
         about,
         links,
@@ -781,5 +902,78 @@ export async function parseResumeAutofill(req, res) {
   } catch (err) {
     console.error('[AI RESUME AUTOFILL] Error:', err);
     return res.status(500).json({ error: 'Failed to autofill resume data' });
+  }
+}
+
+export async function buildResume(req, res) {
+  try {
+    let {
+      mode = 'details',
+      formData = {},
+      resume_name = '',
+      resume_base64 = '',
+      resume_text = '',
+      job_description = ''
+    } = req.body || {};
+
+    const cleanMode = mode === 'upload' ? 'upload' : 'details';
+    const attr = extractAttributionFromRequest(req);
+    recordFunnelEvent({
+      visitorId: attr.visitorId,
+      landingPage: attr.landingPage,
+      currentPage: '/resume-check',
+      stage: 'RESUME_JOURNEY',
+      userId: req.user?.id || null,
+      userEmail: req.user?.email || '',
+      userRole: req.user?.role || 'candidate',
+      meta: { action: 'build', mode: cleanMode },
+    }).catch(() => {});
+
+    if (cleanMode === 'upload') {
+      const fName = String(resume_name || '').toLowerCase().trim();
+      const preErr = validateResumeFilePreExtract(fName, resume_base64);
+      if (preErr) {
+        return res.status(400).json({ success: false, is_non_resume: true, error: preErr });
+      }
+      if (!resume_base64 && (!resume_text || resume_text.trim().length < 20)) {
+        return res.status(400).json({ success: false, error: 'Please upload a valid PDF or Word resume file to rebuild.' });
+      }
+
+      resume_text = await extractResumeTextFromBase64(resume_base64, resume_text, fName);
+      const { isInvoice } = isPureFinancialInvoiceText(resume_text, fName);
+      if (isInvoice) {
+        return res.status(400).json({
+          success: false,
+          is_non_resume: true,
+          error: 'Invoices ya generic financial bills allow nahi hain. Kripya apna original Resume upload karein.'
+        });
+      }
+    } else {
+      const fullName = String(formData?.fullName || '').trim();
+      const role = String(formData?.role || '').trim();
+      if (fullName.length < 2 || role.length < 2) {
+        return res.status(400).json({
+          success: false,
+          error: 'Please enter your Full Name and Target Role.'
+        });
+      }
+    }
+
+    const built_resume = await buildAtsResumeWithAI({
+      mode: cleanMode,
+      formData,
+      resume_text,
+      resume_name,
+      job_description,
+      fallback_user: req.user || null
+    });
+
+    return res.json({
+      success: true,
+      built_resume
+    });
+  } catch (err) {
+    console.error('[AI RESUME BUILD] Error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to build ATS resume' });
   }
 }

@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './CandidateDashboard.css';
-import { getPublicPlans, PlanItem, fetchUserSubscriptions, SubscriptionItem, UserSubscriptionResponse, createPaymentOrder, verifyPaymentSignature, loadRazorpayScript, getRazorpayKeyId, toggleAutoRenewSubscription } from '../api';
+import { LucoBrand } from './LucoLogo';
+import { loadSecondaryFonts } from '../utils/editorFonts';
+import { getPublicPlans, PlanItem, fetchUserSubscriptions, SubscriptionItem, UserSubscriptionResponse, createPaymentOrder, verifyPaymentSignature, loadRazorpayScript, getRazorpayKeyId, toggleAutoRenewSubscription, getMyAdminMessages, markAdminMessageRead } from '../api';
 
 interface CandidateDashboardProps {
   isOpen: boolean;
@@ -21,6 +23,7 @@ export default function CandidateDashboard({ isOpen, userData, onClose, onOpenRe
   const [confirmCancelAutoRenewModal, setConfirmCancelAutoRenewModal] = useState(false);
   const [autoRenewNotice, setAutoRenewNotice] = useState<string | null>(null);
   const [adminPlans, setAdminPlans] = useState<PlanItem[]>([]);
+  const [adminMessages, setAdminMessages] = useState<any[]>([]);
 
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [openManagePanel, setOpenManagePanel] = useState<string | null>(null);
@@ -60,12 +63,21 @@ export default function CandidateDashboard({ isOpen, userData, onClose, onOpenRe
 
   // Load User Subscription & Payment History from Backend
   useEffect(() => {
-    getPublicPlans('freelancer').then(res => {
+    if (isOpen) loadSecondaryFonts();
+  }, [isOpen]);
+
+  useEffect(() => {
+    getPublicPlans('candidate').then(res => {
       if (res && res.plans && res.plans.length > 0) {
         setAdminPlans(res.plans);
       }
     }).catch(() => {});
-  }, []);
+    if (isOpen) {
+      getMyAdminMessages().then((res) => {
+        if (Array.isArray(res?.messages)) setAdminMessages(res.messages);
+      }).catch(() => {});
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     const emailToQuery = currentEmail;
@@ -406,8 +418,11 @@ export default function CandidateDashboard({ isOpen, userData, onClose, onOpenRe
         <div className="app-view active screen">
           <div className="topbar">
             <div>
-              <p className="greeting-eyebrow">Wednesday, 6 May</p>
-              <p className="greeting">Namaste, {userData?.name?.split(' ')[0] || 'Rahul'}</p>
+              <div style={{ marginBottom: 6 }}>
+                <LucoBrand size="sm" onClick={onClose} />
+              </div>
+              <p className="greeting-eyebrow">LucoHire Candidate Hub</p>
+              <p className="greeting">Namaste, {userData?.name?.split(' ')[0] || 'Candidate'}</p>
             </div>
             <div className="topbar-actions" style={{ position: 'relative' }}>
               <button
@@ -589,6 +604,59 @@ export default function CandidateDashboard({ isOpen, userData, onClose, onOpenRe
               )}
             </div>
           </div>
+
+          {adminMessages.length > 0 && (
+            <section style={{ marginBottom: 16 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {adminMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    style={{
+                      padding: '14px 16px',
+                      borderRadius: 14,
+                      border: msg.is_objectionable ? '1.5px solid #FCA5A5' : '1.5px solid #C7D2FE',
+                      background: msg.is_objectionable ? '#FEF2F2' : '#EEF2FF',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: 220 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 800, color: msg.is_objectionable ? '#991B1B' : '#312E81' }}>
+                        {msg.is_objectionable ? '⚠️ Action Required (Admin Notice): ' : '📩 LucoHire Admin Notice: '}
+                        {msg.subject}
+                        {msg.flagged_field ? ` · (${msg.flagged_field})` : ''}
+                      </div>
+                      <div style={{ fontSize: 13, color: '#1E293B', marginTop: 4 }}>{msg.message}</div>
+                    </div>
+                    {!msg.is_read && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await markAdminMessageRead(msg.id);
+                          setAdminMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, is_read: true } : m)));
+                        }}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 8,
+                          border: 'none',
+                          background: msg.is_objectionable ? '#DC2626' : '#4A3AE0',
+                          color: '#FFFFFF',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Acknowledge
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section>
             <div className="strength-card">

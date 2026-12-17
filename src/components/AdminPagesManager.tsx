@@ -3,6 +3,7 @@ import { FileText, Save, RotateCcw, ExternalLink, CheckCircle2, AlertTriangle } 
 import { adminFetchSitePages, adminSaveSitePage, adminResetSitePage, SitePageRecord } from '../api';
 import { SITE_PAGES, getDefaultPage, pageHref } from '../utils/sitePages';
 import { toHtml } from '../utils/richText';
+import { loadEditorFonts } from '../utils/editorFonts';
 import RichTextEditor from './RichTextEditor';
 
 /**
@@ -44,6 +45,7 @@ export default function AdminPagesManager() {
   };
 
   useEffect(() => {
+    loadEditorFonts();
     (async () => {
       setLoading(true);
       try {
@@ -138,9 +140,9 @@ export default function AdminPagesManager() {
         </div>
       )}
 
-      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap', width: '100%', minWidth: 0 }}>
         {/* Page list */}
-        <div style={{ flex: '1 1 220px', maxWidth: 280, background: '#fff', border: '1px solid #E6E3F7', borderRadius: 14, padding: 8 }}>
+        <div style={{ flex: '1 1 min(100%, 240px)', minWidth: 0, width: '100%', boxSizing: 'border-box', background: '#fff', border: '1px solid #E6E3F7', borderRadius: 14, padding: 8 }}>
           {SITE_PAGES.map((p) => {
             const active = p.slug === selected;
             const custom = !!saved[p.slug];
@@ -169,7 +171,7 @@ export default function AdminPagesManager() {
         </div>
 
         {/* Editor */}
-        <div style={{ flex: '3 1 480px', minWidth: 0, background: '#fff', border: '1px solid #E6E3F7', borderRadius: 14, padding: 18 }}>
+        <div style={{ flex: '3 1 min(100%, 440px)', minWidth: 0, width: '100%', boxSizing: 'border-box', background: '#fff', border: '1px solid #E6E3F7', borderRadius: 14, padding: 18 }}>
           {loading ? (
             <p style={{ color: '#767B8A', margin: 0 }}>Loading…</p>
           ) : (

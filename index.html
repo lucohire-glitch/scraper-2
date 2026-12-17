@@ -2,20 +2,652 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
-    <title>LucoHire – Free Resume Check for Job Seekers | Hire or Find Freelancers Online</title>
-    <meta name="description" content="LucoHire helps job seekers check their resume free and get job-ready, and helps freelancers and clients connect for free. One platform, two clear paths – free ATS resume check, and a free freelance marketplace for design, development, content, video and marketing." />
-    <meta name="keywords" content="free resume check, ATS resume score, job ready plan, hire freelancers online, freelance jobs India, post a job for free, find freelancers near me, freelance marketplace India, verified freelancers, best freelancing website India" />
-    <meta property="og:title" content="LucoHire – Free Resume Check, or Hire/Find Freelancers" />
-    <meta property="og:description" content="Free resume check and job-readiness plan for job seekers. Free freelance marketplace for everyone else. One platform, both sides." />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta property="csp-nonce" content="__CSP_NONCE__" />
+    <title>LucoHire – Verified Company Jobs &amp; Free ATS Resume Check</title>
+    <meta name="description" content="Check your ATS resume score free on LucoHire, fix weak bullets with AI, and apply directly to verified company job openings across India." />
+    <meta name="keywords" content="verified jobs India, free resume check, ATS resume score, job ready plan, direct company jobs, software engineer jobs" />
+    <meta name="theme-color" content="#4A3AE0" />
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <link rel="alternate" type="text/plain" href="/llms.txt" title="LLMs Guide" />
+    <meta property="og:site_name" content="LucoHire" />
+    <meta property="og:title" content="LucoHire – Verified Company Jobs &amp; Free ATS Resume Check" />
+    <meta property="og:description" content="Free ATS resume check and job-readiness plan for job seekers. Verified jobs and freelance marketplace across India." />
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://lucohire.com/" />
+    <meta property="og:image" content="https://lucohire.com/logo.png" />
     <link rel="canonical" href="https://lucohire.com/" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&family=Poppins:wght@600;700&family=Space+Grotesk:wght@500;600;700;800&display=swap" rel="stylesheet" />
-    <!-- Extra fonts used by the admin page editor (footer pages) -->
-    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&family=Open+Sans:wght@400;700&family=Lato:wght@400;700&family=Montserrat:wght@400;700&family=Nunito:wght@400;700&family=Raleway:wght@400;700&family=DM+Sans:wght@400;700&family=Oswald:wght@400;700&family=Playfair+Display:wght@400;700&family=Merriweather:wght@400;700&family=Lora:wght@400;700&family=Pacifico&family=Caveat:wght@400;700&family=EB+Garamond:wght@400;700&display=swap" rel="stylesheet" />
-    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <link rel="preload" as="font" type="font/woff2" href="/fonts/inter-latin.woff2" crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href="/fonts/space-grotesk-latin.woff2" crossorigin />
+    <style nonce="__CSP_NONCE__">
+      @font-face {
+        font-family: 'Inter';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url('/fonts/inter-latin.woff2') format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Inter';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url('/fonts/inter-latin.woff2') format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Inter';
+        font-style: normal;
+        font-weight: 700;
+        font-display: swap;
+        src: url('/fonts/inter-latin.woff2') format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Space Grotesk';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url('/fonts/space-grotesk-latin.woff2') format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Space Grotesk';
+        font-style: normal;
+        font-weight: 700;
+        font-display: swap;
+        src: url('/fonts/space-grotesk-latin.woff2') format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Inter Fallback';
+        src: local('Arial');
+        ascent-override: 90%;
+        descent-override: 22%;
+        line-gap-override: 0%;
+        size-adjust: 107%;
+      }
+      @font-face {
+        font-family: 'Space Grotesk Fallback';
+        src: local('Arial');
+        ascent-override: 95%;
+        descent-override: 24%;
+        line-gap-override: 0%;
+        size-adjust: 104%;
+      }
+      :root {
+        --violet-900: #241A5E;
+        --violet-700: #4A3AE0;
+        --violet-500: #6C5CE8;
+        --violet-200: #D8D2FA;
+        --lavender-50: #F7F6FF;
+        --ink: #1C1733;
+        --ink-soft: #595472;
+        --line: #ECEAF9;
+        --white: #FFFFFF;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: #FFFFFF;
+        color: #1C1733;
+        font-family: 'Inter', 'Inter Fallback', sans-serif;
+        -webkit-font-smoothing: antialiased;
+        width: 100%;
+        max-width: 100vw;
+        overflow-x: hidden;
+      }
+      #root {
+        width: 100%;
+        max-width: 100vw;
+        overflow-x: hidden;
+      }
+      .app {
+        width: 100%;
+        max-width: 460px;
+        margin: 0 auto;
+        background: #FFFFFF;
+        min-height: 100vh;
+        position: relative;
+      }
+      .luco-live-stats-bar {
+        width: 100%;
+        height: 32px;
+        min-height: 32px;
+        display: flex;
+        align-items: center;
+        background: #0F172A;
+        color: #F8FAFC;
+        font-size: 12.5px;
+        line-height: 1.4;
+        padding: 0 16px;
+        box-sizing: border-box;
+        overflow: hidden;
+      }
+      .luco-live-stats-inner {
+        width: 100%;
+        max-width: 1200px;
+        margin: 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        flex-wrap: nowrap;
+        white-space: nowrap;
+        text-align: center;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 20px;
+        height: 61px;
+        min-height: 61px;
+        max-height: 61px;
+        background: #FFFFFF;
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        border-bottom: 1px solid #ECEAF9;
+        box-sizing: border-box;
+        overflow: hidden;
+      }
+      .header-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+      }
+      .header-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .header-desktop-nav {
+        display: none;
+      }
+      .logo {
+        font-family: 'Space Grotesk', 'Space Grotesk Fallback', sans-serif;
+        font-size: 23px;
+        font-weight: 800;
+        letter-spacing: -0.3px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .logo .hire {
+        color: #4A3AE0;
+      }
+      .landing-page-root {
+        background: #FFFFFF;
+        color: #1C1733;
+      }
+      .landing-page-root h1,
+      .landing-page-root h2,
+      .landing-page-root h3 {
+        font-family: 'Space Grotesk', 'Space Grotesk Fallback', sans-serif;
+        margin: 0;
+      }
+      .landing-page-root .hero {
+        position: relative;
+        background: #FFFFFF;
+        padding: 28px 20px 12px;
+      }
+      .landing-page-root .hero h1 {
+        font-size: 25px;
+        font-weight: 800;
+        letter-spacing: -0.4px;
+        line-height: 1.25;
+        color: #1C1733;
+      }
+      .landing-page-root .hero h1 .accent {
+        color: #4A3AE0;
+      }
+      .landing-page-root .hero p.sub {
+        margin: 10px 0 0;
+        font-size: 14px;
+        color: #595472;
+        line-height: 1.55;
+        max-width: 38ch;
+      }
+      .landing-page-root .hero-btns {
+        margin-top: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .landing-page-root .hero-btn {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 16px;
+        border-radius: 14px;
+        font-weight: 700;
+        font-size: 15px;
+        border: none;
+        box-sizing: border-box;
+      }
+      .landing-page-root .hero-btn.primary {
+        background: #4A3AE0;
+        color: #FFFFFF;
+      }
+      .landing-page-root .hero-prominent-search-wrap {
+        margin-top: 14px;
+        width: 100%;
+      }
+      .landing-page-root .hero-prominent-search-bar {
+        width: 100%;
+        min-height: 58px;
+        box-sizing: border-box;
+        padding: 6px 8px 6px 16px;
+        border: 1.5px solid #E5E7EB;
+        border-radius: 14px;
+        background: #FFFFFF;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .landing-page-root .hero-prominent-search-input {
+        flex: 1;
+        min-width: 0;
+        font-size: 15.5px;
+        font-weight: 500;
+        color: #111827;
+        border: none;
+        outline: none;
+        background: transparent;
+        padding: 8px 0;
+      }
+      .landing-page-root .hero-prominent-search-btn {
+        flex: none;
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+        background: #111827;
+        color: #FFFFFF;
+        border: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      @media (min-width: 768px) {
+        .app.landing-desktop-app {
+          max-width: 100%;
+          margin: 0;
+          overflow-x: clip;
+        }
+        .header {
+          padding: 14px 0;
+          min-height: 64px;
+        }
+        .header-inner {
+          max-width: 1180px;
+          margin: 0 auto;
+          padding: 0 24px;
+          gap: 20px;
+        }
+        .mobile-menu-btn {
+          display: none !important;
+        }
+        .header-desktop-nav {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .landing-page-root .hero {
+          padding: 84px 20px 28px;
+          text-align: center;
+        }
+        .landing-page-root .hero-content {
+          max-width: 820px;
+          margin: 0 auto;
+          text-align: center;
+        }
+        .landing-page-root .hero h1 {
+          font-size: clamp(38px, 4.8vw, 64px);
+          line-height: 1.1;
+          letter-spacing: -1.5px;
+        }
+        .landing-page-root .hero p.sub {
+          font-size: 18px;
+          line-height: 1.65;
+          max-width: 62ch;
+          margin: 22px auto 0;
+        }
+        .landing-page-root .hero-btns {
+          max-width: 540px;
+          margin: 32px auto 0;
+        }
+      }
+      @media (max-width: 640px) {
+        .luco-live-stats-bar {
+          height: 30px;
+          min-height: 30px;
+          padding: 0 8px;
+          font-size: 11px;
+        }
+        .luco-live-stats-inner {
+          gap: 6px;
+          flex-wrap: nowrap;
+          white-space: nowrap;
+        }
+        .live-pulse-badge {
+          display: none;
+        }
+        .landing-page-root .hero-prominent-search-bar {
+          min-height: 52px;
+          padding: 4px 6px 4px 12px;
+        }
+        .landing-page-root .hero-prominent-search-btn {
+          width: 38px;
+          height: 38px;
+        }
+      }
+      @media (max-width: 390px) {
+        .luco-live-stats-bar {
+          font-size: 10px;
+          padding: 0 6px;
+        }
+        .luco-live-stats-inner {
+          gap: 5px;
+        }
+      }
+      /* Critical layout styles for SSR/CSR job & collection pages (prevents CLS before deferred CSS) */
+      .jdp-page {
+        width: 100%;
+        max-width: 100%;
+        min-height: 100vh;
+        background: #F6F7FB;
+        color: #1C1733;
+        overflow-x: hidden;
+        box-sizing: border-box;
+      }
+      .jdp-container {
+        width: 100%;
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 20px 20px 48px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 18px;
+        box-sizing: border-box;
+      }
+      .jdp-container > * {
+        min-width: 0;
+        max-width: 100%;
+      }
+      .jdp-breadcrumb {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        font-size: 12.5px;
+        color: #6B7280;
+      }
+      .jdp-card,
+      .jdp-qa-card {
+        background: #FFFFFF;
+        border: 1px solid #E5E7EB;
+        border-radius: 16px;
+        padding: 22px 24px;
+        box-shadow: 0 4px 18px -12px rgba(28, 23, 51, 0.12);
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+      }
+      .jdp-hero-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 18px;
+        flex-wrap: wrap;
+      }
+      .jdp-title {
+        margin: 0 0 12px;
+        font-size: 26px;
+        font-weight: 800;
+        color: #111827;
+        line-height: 1.22;
+      }
+      .jdp-btn-primary,
+      .jdp-btn-outline {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 700;
+        text-decoration: none;
+        white-space: nowrap;
+        max-width: 100%;
+        box-sizing: border-box;
+      }
+      .jdp-btn-primary {
+        padding: 10px 18px;
+        border: none;
+        background: linear-gradient(135deg, #2563EB, #4A3AE0);
+        color: #FFFFFF;
+      }
+      .jdp-btn-outline {
+        padding: 8px 14px;
+        border: 1px solid #D1D5DB;
+        background: #FFFFFF;
+        color: #1F2937;
+      }
+      .jdp-chip-link {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        display: inline-block;
+      }
+      .jdp-chip-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 5px 11px;
+        border-radius: 999px;
+        background: #F3F4F6;
+        color: #374151;
+        font-size: 12.5px;
+        font-weight: 600;
+        max-width: 100%;
+        box-sizing: border-box;
+      }
+      .jdp-chip-pill.sal {
+        background: #ECFDF5;
+        color: #047857;
+      }
+      .jdp-desc-content {
+        font-size: 14px;
+        line-height: 1.7;
+        color: #374151;
+        overflow-wrap: anywhere;
+      }
+      .jdp-desc-content p {
+        margin: 0 0 8px;
+      }
+      .jdp-desc-content p:last-child,
+      .jdp-desc-content ul:last-child {
+        margin-bottom: 0;
+      }
+      .jdp-desc-content ul {
+        margin: 0 0 8px;
+        padding-left: 18px;
+      }
+      .jdp-desc-content li {
+        margin-bottom: 4px;
+      }
+      .jdp-two-col {
+        display: grid;
+        grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+        gap: 16px;
+        align-items: start;
+      }
+      .jdp-two-col.single-col {
+        grid-template-columns: 1fr;
+      }
+      .jdp-collection-grid,
+      .jdp-related-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        width: 100%;
+        min-width: 0;
+      }
+      .jdp-job-card {
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .jdp-job-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 12px;
+        margin-top: 10px;
+        font-size: 12.5px;
+        color: #4B5563;
+        font-weight: 600;
+      }
+      .jdp-job-meta-item {
+        display: inline-flex;
+        align-items: flex-start;
+        gap: 5px;
+        min-width: 0;
+        max-width: 100%;
+        line-height: 1.35;
+      }
+      @media (max-width: 1024px) {
+        .jdp-collection-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 900px) {
+        .jdp-two-col {
+          grid-template-columns: 1fr;
+        }
+        .jdp-related-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 640px) {
+        .jdp-container {
+          padding: 14px 12px 36px;
+        }
+        .jdp-card,
+        .jdp-qa-card {
+          padding: 16px;
+        }
+        .jdp-job-card {
+          padding: 14px;
+        }
+        .jdp-title {
+          font-size: 20px;
+        }
+        .jdp-collection-grid,
+        .jdp-related-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://lucohire.com/#organization",
+            "name": "LucoHire",
+            "url": "https://lucohire.com/",
+            "description": "India's AI-assisted ATS resume check, job-readiness, and verified direct-company hiring platform.",
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://lucohire.com/logo.png",
+              "width": 512,
+              "height": 512
+            },
+            "sameAs": [
+              "https://www.linkedin.com/company/lucohire/",
+              "https://medium.com/@lucohire",
+              "https://www.quora.com/profile/LUCOHIRE"
+            ],
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "contactType": "customer support",
+              "areaServed": "IN",
+              "availableLanguage": ["English", "Hindi"]
+            }
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://lucohire.com/#website",
+            "url": "https://lucohire.com/",
+            "name": "LucoHire",
+            "publisher": { "@id": "https://lucohire.com/#organization" },
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://lucohire.com/jobs?q={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "BreadcrumbList",
+            "@id": "https://lucohire.com/#breadcrumb",
+            "itemListElement": [
+              {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "Home",
+                "item": "https://lucohire.com/"
+              }
+            ]
+          },
+          {
+            "@type": "Product",
+            "@id": "https://lucohire.com/#resume-plans",
+            "name": "LucoHire AI ATS Resume Check & Job-Ready Plans",
+            "description": "Instant ATS match score, missing JD keyword detection, line-by-line bullet rewrites, and ATS-optimized resume PDF plans.",
+            "image": "https://lucohire.com/logo.png",
+            "brand": { "@id": "https://lucohire.com/#organization" },
+            "offers": [
+              {
+                "@type": "Offer",
+                "name": "Basic Plan",
+                "price": "499",
+                "priceCurrency": "INR",
+                "availability": "https://schema.org/InStock",
+                "url": "https://lucohire.com/#pricingSection"
+              },
+              {
+                "@type": "Offer",
+                "name": "Standard Plan",
+                "price": "999",
+                "priceCurrency": "INR",
+                "availability": "https://schema.org/InStock",
+                "url": "https://lucohire.com/#pricingSection"
+              },
+              {
+                "@type": "Offer",
+                "name": "Premium Plan",
+                "price": "1499",
+                "priceCurrency": "INR",
+                "availability": "https://schema.org/InStock",
+                "url": "https://lucohire.com/#pricingSection"
+              }
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

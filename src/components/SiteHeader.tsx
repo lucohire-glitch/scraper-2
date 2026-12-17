@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import LucoLogo from './LucoLogo';
+import { LucoBrand } from './LucoLogo';
 import { fetchCreditBalance, UserCreditBalance } from '../api';
 
 export interface SiteNavActions {
@@ -53,19 +53,7 @@ export default function SiteHeader({ freelancersEnabled, currentUser, actions }:
   };
 
   const Logo = ({ drawer = false }: { drawer?: boolean }) => (
-    <div
-      className="logo"
-      onClick={go(actions.goHome)}
-      style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}
-    >
-      <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #E5E7EB', flexShrink: 0 }}>
-        <LucoLogo size={20} />
-      </div>
-      <div>
-        <span className="luco" style={drawer ? { fontWeight: 800, fontSize: '18px', color: 'var(--ink)' } : undefined}>Luco</span>
-        <span className="hire" style={drawer ? { fontWeight: 800, fontSize: '18px', color: 'var(--violet-700)' } : undefined}>Hire</span>
-      </div>
-    </div>
+    <LucoBrand size={drawer ? 'md' : 'md'} onClick={go(actions.goHome)} />
   );
 
   const authButtonBase: React.CSSProperties = {

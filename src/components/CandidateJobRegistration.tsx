@@ -4,9 +4,10 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import LucoLogo from './LucoLogo';
+import { LucoBrand } from './LucoLogo';
 import './CandidateRegistration.css';
-import { candidateSignup, sendOtp, verifyOtp } from '../api';
+import '../styles/authAndModals.css';
+import { candidateSignup, sendOtp, verifyOtp, getPublicOtpSettings } from '../api';
 import { parseAnyResumeUniversally } from '../utils/resumeParser';
 
 // Helper to safely handle preview URLs without generating giant multi-MB payloads
@@ -158,12 +159,30 @@ export default function CandidateJobRegistration({
   const [verifyingMobileOtp, setVerifyingMobileOtp] = useState(false);
   const [emailOtpHint, setEmailOtpHint] = useState('');
   const [mobileOtpHint, setMobileOtpHint] = useState('');
+  const [candidateOtpMode, setCandidateOtpMode] = useState<'email' | 'mobile' | 'both' | 'none'>('email');
+  const requireEmailOtp = candidateOtpMode === 'email' || candidateOtpMode === 'both';
+  const requireMobileOtp = candidateOtpMode === 'mobile' || candidateOtpMode === 'both';
+
+  useEffect(() => {
+    if (isOpen) {
+      getPublicOtpSettings()
+        .then((res) => {
+          if (res && res.candidate_otp_mode) {
+            setCandidateOtpMode(res.candidate_otp_mode);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isOpen]);
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
   const [isCitySuggestOpen, setIsCitySuggestOpen] = useState(false);
   const [travelRadius, setTravelRadius] = useState(80);
   const [category, setCategory] = useState('');
   const [experience, setExperience] = useState('3–5 years');
+  const [highestEducation, setHighestEducation] = useState('Bachelor’s Degree / Graduate');
+  const [expectedCtc, setExpectedCtc] = useState('');
+  const [noticePeriod, setNoticePeriod] = useState('Immediate / 15 Days');
 
   // Resume upload in Step 1
   const [resumeParsed, setResumeParsed] = useState(false);
@@ -352,15 +371,18 @@ export default function CandidateJobRegistration({
   };
 
   // Profile Score calculation
+  const isEmailValid = EMAIL_REGEX.test(email.trim());
+  const isMobileValid = MOBILE_REGEX.test(mobile.trim());
+
   let score = 0;
   if (hasPhoto) score += 5;
   if (name.trim()) score += 4;
   if (title.trim()) score += 3;
-  if (mobileVerified) score += 9;
-  if (emailVerified) score += 5;
+  if (isMobileValid && (!requireMobileOtp || mobileVerified)) score += 9;
+  if (isEmailValid && (!requireEmailOtp || emailVerified)) score += 5;
   if (city.trim() && state.trim()) score += 5;
-  if (category) score += 2;
-  if (experience) score += 2;
+  if (category && (name.trim() || resumeParsed)) score += 2;
+  if (experience && (name.trim() || resumeParsed)) score += 2;
 
   const hasPricedSkill = skills.some((s) => s.price.trim().length > 0);
   if (hasPricedSkill) score += 12;
@@ -382,8 +404,8 @@ export default function CandidateJobRegistration({
   // Only count additional details if user has filled basic details or progressed past step 1
   if (name.trim() || title.trim() || resumeParsed || currentStep > 1) {
     if (languages.length > 0 && currentStep >= 3) score += 3;
-    if (availability && currentStep >= 3) score += 2;
-    if (duration && currentStep >= 3) score += 2;
+    if (availType && currentStep >= 3) score += 2;
+    if (preferredDuration && currentStep >= 3) score += 2;
     if (waOn && (mobileVerified || mobile.trim())) score += 3;
     if (consentCheck && activeMediums.length > 0 && (mobileVerified || emailVerified)) score += 3;
     if (idDocUploaded) score += 8;
@@ -393,13 +415,14 @@ export default function CandidateJobRegistration({
 
   score = Math.min(100, Math.max(0, score));
 
-  // Comprehensive Resume Processing & Real Autofill
+  // Comprehensive Resume Processing & Real Autofill (PDF, Word & Resume Images via AI OCR)
   const processResumeFile = async (file: File) => {
     setParsingActive(true);
     setResumeFileObj(file);
     setResumeFileName(file.name);
 
-    if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+    const isImageFile = file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name);
+    if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf') || isImageFile) {
       const url = URL.createObjectURL(file);
       setResumePreviewUrl(url);
     } else {
@@ -416,13 +439,7 @@ export default function CandidateJobRegistration({
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (token) headers['Authorization'] = 'Bearer ' + token;
 
-        const endpoints = [
-          '/api/resume/autofill',
-          'https://lucohire.com/api/resume/autofill',
-          'https://lucohire.onrender.com/api/resume/autofill',
-          'http://localhost:5000/api/resume/autofill',
-          'http://127.0.0.1:5000/api/resume/autofill'
-        ];
+        const endpoints = ['/api/resume/autofill'];
         for (const ep of endpoints) {
           try {
             const res = await fetch(ep, {
@@ -448,23 +465,39 @@ export default function CandidateJobRegistration({
         console.warn('Backend autofill call failed:', err);
       }
 
-      // Universal fallback & enhancement for ANY resume (digital, scanned image, docx, txt)
+      // Universal fallback & enhancement for text/document resumes (skip binary decoding on raw images)
       let rawStr = '';
-      try {
-        if (file.type.includes('text') || file.name.endsWith('.txt')) {
-          rawStr = await file.text();
-        } else {
-          const b64clean = base64.replace(/^data:[^;]+;base64,/, '');
-          const decoded = atob(b64clean);
-          const textMatches = decoded.match(/[\x20-\x7E\t\r\n]{4,}/g);
-          rawStr = textMatches && textMatches.length > 0 ? textMatches.join(' ') : decoded;
-        }
-      } catch { }
+      if (!isImageFile) {
+        try {
+          if (file.type.includes('text') || file.name.endsWith('.txt')) {
+            rawStr = await file.text();
+          } else {
+            const b64clean = base64.replace(/^data:[^;]+;base64,/, '');
+            const decoded = atob(b64clean);
+            const textMatches = decoded.match(/[\x20-\x7E\t\r\n]{4,}/g);
+            rawStr = textMatches && textMatches.length > 0 ? textMatches.join(' ') : decoded;
+          }
+        } catch { }
+      }
 
-      const universal = parseAnyResumeUniversally(rawStr, file.name, base64);
+      const universal = isImageFile
+        ? {
+            name: 'Candidate Profile',
+            email: '',
+            mobile: '',
+            title: '',
+            category: '',
+            city: '',
+            state: '',
+            experience: '',
+            skills: [],
+            about: '',
+            links: {},
+          }
+        : parseAnyResumeUniversally(rawStr, file.name, base64);
 
       // Intelligently merge backend and universal extraction
-      const finalName = (autofillData?.name && !/^(candidate|candidate profile|professional freelancer)$/i.test(autofillData.name))
+      const finalName = (autofillData?.name && !/^(candidate|candidate profile)$/i.test(autofillData.name))
         ? autofillData.name
         : (universal.name !== 'Candidate Profile' ? universal.name : (name || 'Candidate Profile'));
 
@@ -1325,8 +1358,18 @@ export default function CandidateJobRegistration({
         triggerToast('Create a password (min 8 characters)');
         return;
       }
-      setEmailVerified(true);
-      setMobileVerified(true);
+      if (requireEmailOtp && !emailVerified) {
+        triggerToast('Please verify your email with OTP first');
+        return;
+      }
+      if (requireMobileOtp && !mobileVerified) {
+        triggerToast('Please verify your mobile number with OTP first');
+        return;
+      }
+      if (candidateOtpMode === 'none') {
+        setEmailVerified(true);
+        setMobileVerified(true);
+      }
     }
     setCurrentStep(currentStep + 1);
   };
@@ -1433,8 +1476,8 @@ export default function CandidateJobRegistration({
         city: city || 'Noida',
         state: state || 'Uttar Pradesh',
         score,
-        headlineSkill: headlineSkill?.name === 'other' ? (headlineSkill.customName || 'Freelancer') : (headlineSkill?.name || 'Logo Design'),
-        startingRate: headlineSkill?.price ? `₹${headlineSkill.price}` : '₹3,000',
+        headlineSkill: headlineSkill?.name === 'other' ? (headlineSkill.customName || 'Specialist') : (headlineSkill?.name || 'Software Developer'),
+        startingRate: headlineSkill?.price ? `₹${headlineSkill.price}` : 'Negotiable',
         whatsapp: mobile || '9876543210'
       };
 
@@ -1442,6 +1485,9 @@ export default function CandidateJobRegistration({
         ...finalData,
         category,
         experience,
+        highestEducation,
+        expectedCtc,
+        noticePeriod,
         hasPhoto,
         travelRadius,
         skills,
@@ -1532,12 +1578,7 @@ export default function CandidateJobRegistration({
       <div className="shell">
         <header className="wizard-header">
           <div className="brand-row" style={{ paddingRight: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div className="brand-logo" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #E5E7EB', flexShrink: 0 }}>
-                <LucoLogo size={20} />
-              </div>
-              <p className="brand-title">LucoHire</p>
-            </div>
+            <LucoBrand size="md" />
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <div className="score-pill" style={{ marginRight: 0 }}>
                 <div className="score-ring" id="scoreRing" style={{ '--pct': score } as any}>
@@ -1595,7 +1636,7 @@ export default function CandidateJobRegistration({
                 <input
                   type="file"
                   ref={resumeStep1InputRef}
-                  accept=".pdf,.doc,.docx"
+                  accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp"
                   style={{ display: 'none' }}
                   onChange={handleStep1FileUpload}
                 />
@@ -1620,8 +1661,8 @@ export default function CandidateJobRegistration({
                           <path d="M12 16V4M12 4l-4 4M12 4l4 4" />
                           <path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
                         </svg>
-                        <p className="rd-title">Drag &amp; drop your resume, or <span className="rd-browse">browse</span></p>
-                        <p className="rd-hint">PDF or Word — we'll auto-fill your name, title, location, category &amp; experience below</p>
+                        <p className="rd-title">Drag &amp; drop your resume (PDF, Word, or Image), or <span className="rd-browse">browse</span></p>
+                        <p className="rd-hint">PDF, Word, or Resume Photo (PNG/JPG/WEBP) — AI OCR auto-fills your details below</p>
                       </div>
                     ) : (
                       <>
@@ -1731,8 +1772,25 @@ export default function CandidateJobRegistration({
 
               <div className="cr-desktop-two-col">
                 <div className="field">
-                  <div className="field-label"><label>Mobile number</label><span className="pts" id="pts-mobileVerified">{mobileVerified ? 'added ✓' : '+9%'}</span></div>
-                  {!mobileVerified ? (
+                  <div className="field-label">
+                    <label>Mobile number</label>
+                    <span className="pts" id="pts-mobileVerified">
+                      {isMobileValid && (!requireMobileOtp || mobileVerified) ? 'added ✓' : '+9%'}
+                    </span>
+                  </div>
+                  {!requireMobileOtp ? (
+                    <input
+                      type="tel"
+                      id="mobileInput"
+                      maxLength={10}
+                      placeholder="10-digit mobile number"
+                      value={mobile}
+                      onChange={(e) => {
+                        setMobile(e.target.value);
+                        setMobileVerified(true);
+                      }}
+                    />
+                  ) : !mobileVerified ? (
                     <>
                       <div className="verify-row" id="mobileVerifyRow">
                         <input
@@ -1797,8 +1855,24 @@ export default function CandidateJobRegistration({
                 </div>
 
                 <div className="field">
-                  <div className="field-label"><label>Email address</label><span className="pts" id="pts-emailVerified">{emailVerified ? 'added ✓' : '+5%'}</span></div>
-                  {!emailVerified ? (
+                  <div className="field-label">
+                    <label>Email address</label>
+                    <span className="pts" id="pts-emailVerified">
+                      {isEmailValid && (!requireEmailOtp || emailVerified) ? 'added ✓' : '+5%'}
+                    </span>
+                  </div>
+                  {!requireEmailOtp ? (
+                    <input
+                      type="email"
+                      id="emailInput"
+                      placeholder="e.g. rahul@email.com"
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setEmailVerified(true);
+                      }}
+                    />
+                  ) : !emailVerified ? (
                     <>
                       <div className="verify-row" id="emailVerifyRow">
                         <input
@@ -1873,6 +1947,46 @@ export default function CandidateJobRegistration({
                   onChange={(e) => setPassword(e.target.value)}
                 />
                 <p className="hint">You'll use your email and this password to sign in.</p>
+              </div>
+
+              {/* Universal Standard Candidate Details */}
+              <div className="cr-desktop-two-col">
+                <div className="field">
+                  <div className="field-label"><label>Highest Education</label></div>
+                  <select
+                    value={highestEducation}
+                    onChange={(e) => setHighestEducation(e.target.value)}
+                  >
+                    <option value="Bachelor’s Degree / Graduate">Bachelor’s Degree / Graduate</option>
+                    <option value="Master’s / Postgraduate">Master’s / Postgraduate</option>
+                    <option value="Diploma / ITI">Diploma / ITI</option>
+                    <option value="12th / Higher Secondary">12th / Higher Secondary</option>
+                    <option value="PhD / Doctorate">PhD / Doctorate</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <div className="field-label"><label>Notice Period</label></div>
+                  <select
+                    value={noticePeriod}
+                    onChange={(e) => setNoticePeriod(e.target.value)}
+                  >
+                    <option value="Immediate / 15 Days">Immediate / 15 Days</option>
+                    <option value="30 Days">30 Days</option>
+                    <option value="60 Days">60 Days</option>
+                    <option value="90 Days">90 Days</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="field">
+                <div className="field-label"><label>Expected Annual Salary / CTC (Optional)</label></div>
+                <input
+                  type="text"
+                  placeholder="e.g. ₹6,00,000 / yr or Negotiable"
+                  value={expectedCtc}
+                  onChange={(e) => setExpectedCtc(e.target.value)}
+                />
               </div>
 
               {/* Location & travel radius card */}
@@ -2406,7 +2520,7 @@ export default function CandidateJobRegistration({
                 <input
                   type="file"
                   ref={resumeStep3InputRef}
-                  accept=".pdf,.doc,.docx"
+                  accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp"
                   style={{ display: 'none' }}
                   onChange={handleStep3FileUpload}
                 />
@@ -3232,7 +3346,7 @@ export default function CandidateJobRegistration({
                     <div className="cr-sheet-chips">
                       {skills.map((s) => (
                         <span key={s.id} className="cr-sheet-chip">
-                          {s.name === 'other' ? (s.customName || 'Freelance Service') : s.name} ({s.level} · {s.exp})
+                          {s.name === 'other' ? (s.customName || 'Core Skill') : s.name} ({s.level} · {s.exp})
                         </span>
                       ))}
                     </div>

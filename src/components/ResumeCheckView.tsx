@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import './ResumeCheckView.css';
 import { formatJobDescriptionHtml } from '../utils/richText';
-import LiveStatsTopBar from './LiveStatsTopBar';
+import { updatePageSeo, setHomePageSeo, buildJobPostingSchema } from '../utils/seo';
 import {
   fetchPublicScrapedJobs,
   ScrapedPublicJob,
@@ -11,187 +11,10 @@ import {
   DynamicJobFiltersResponse
 } from '../api';
 
-export interface JobItem {
-  id: string;
-  title: string;
-  company: string;
-  meta: string;
-  salary: string;
-  logo: string;
-  logoBg: string;
-  logoColor: string;
-  mode: string;
-  exp: string;
-  location: string;
-  type: string;
-  description: string;
-  applyUrl?: string;
-  skills?: string[];
-  department?: string;
-}
+import { JobItem, DEFAULT_JOBS } from '../data/defaultJobs';
 
-export const DEFAULT_JOBS: JobItem[] = [
-  {
-    id: 'm0',
-    title: 'Content & E-commerce Manager',
-    company: 'Himmaleh Sports',
-    meta: 'Himmaleh Sports · Onsite · 2+ yrs · 25d ago',
-    salary: '₹6–10L',
-    logo: 'H',
-    logoBg: '#FFF7ED',
-    logoColor: '#C2410C',
-    mode: 'Onsite',
-    exp: '2+ yrs',
-    location: 'Dehradun / Onsite',
-    type: 'Full-time',
-    description: 'Manage Shopify e-commerce operations, digital marketing campaigns, catalog management, customer retention, and brand story for an outdoor Himalayan brand.',
-    skills: ['Shopify', 'E-commerce', 'Digital Marketing', 'Catalog Management']
-  },
-  {
-    id: 'm1',
-    title: 'Senior Product Designer',
-    company: 'Google',
-    meta: 'Google · Hybrid · Bengaluru · 2d ago',
-    salary: '₹18–32L',
-    logo: 'G',
-    logoBg: '#EFF6FF',
-    logoColor: '#1A73E8',
-    mode: 'Hybrid',
-    exp: '5+ yrs',
-    location: 'Bengaluru',
-    type: 'Full-time',
-    description: 'Design intuitive interfaces, create multi-modal design systems, and lead design thinking across Google Cloud and developer ecosystem products in India.',
-    skills: ['Figma', 'Design Systems', 'UI/UX', 'Interaction Design']
-  },
-  {
-    id: 'm2',
-    title: 'UX Researcher',
-    company: 'Microsoft',
-    meta: 'Microsoft · Remote · 5d ago',
-    salary: '₹16–30L',
-    logo: 'M',
-    logoBg: '#EFF6FF',
-    logoColor: '#0067B8',
-    mode: 'Remote',
-    exp: '2+ yrs',
-    location: 'Remote',
-    type: 'Full-time',
-    description: 'Conduct qualitative user studies, usability testing, and persona research to influence next-generation productivity and AI tools.',
-    skills: ['User Research', 'Usability Testing', 'Qualitative Analysis', 'Figma']
-  },
-  {
-    id: 'm3',
-    title: 'Product Designer',
-    company: 'Amazon',
-    meta: 'Amazon · Onsite · Bengaluru · 1d ago',
-    salary: '₹12–20L',
-    logo: 'A',
-    logoBg: '#FFFBEB',
-    logoColor: '#B45309',
-    mode: 'Onsite',
-    exp: '2+ yrs',
-    location: 'Bengaluru',
-    type: 'Full-time',
-    description: 'Craft delightful shopping, fulfillment, and seller experiences for Amazon India marketplace millions of daily users.',
-    skills: ['Figma', 'Wireframing', 'Prototyping', 'E-commerce UI']
-  },
-  {
-    id: 'm4',
-    title: 'Full Stack React Engineer',
-    company: 'Meta',
-    meta: 'Meta · Remote · 3+ yrs · 3d ago',
-    salary: '₹22–38L',
-    logo: 'M',
-    logoBg: '#EFF6FF',
-    logoColor: '#1877F2',
-    mode: 'Remote',
-    exp: '2+ yrs',
-    location: 'Remote, India',
-    type: 'Full-time',
-    description: 'Build high-performance web interfaces and distributed frontend architectures serving billions of real-time interactions globally.',
-    skills: ['React', 'Node.js', 'TypeScript', 'GraphQL', 'REST APIs']
-  },
-  {
-    id: 'm5',
-    title: 'Senior Frontend Architect',
-    company: 'Swiggy',
-    meta: 'Swiggy · Hybrid · Bengaluru · 4d ago',
-    salary: '₹18–28L',
-    logo: 'S',
-    logoBg: '#FFF7ED',
-    logoColor: '#EA580C',
-    mode: 'Hybrid',
-    exp: '5+ yrs',
-    location: 'Bengaluru',
-    type: 'Full-time',
-    description: 'Architect low-latency consumer ordering surfaces, design micro-frontends, and lead performance engineering for high-traffic food and Instamart checkouts.',
-    skills: ['React', 'Performance Optimization', 'Architecture', 'TypeScript']
-  },
-  {
-    id: 'm6',
-    title: 'Lead UI/UX Designer',
-    company: 'CRED',
-    meta: 'CRED · Onsite · Bengaluru · 1d ago',
-    salary: '₹24–40L',
-    logo: 'C',
-    logoBg: '#F3F4F6',
-    logoColor: '#111827',
-    mode: 'Onsite',
-    exp: '5+ yrs',
-    location: 'Bengaluru',
-    type: 'Full-time',
-    description: 'Pioneer high-craft micro-interactions, neo-brutalist financial user interfaces, and engaging rewards mechanics for creditworthy members.',
-    skills: ['Figma', 'Micro-interactions', 'Design Systems', 'Fintech UI']
-  },
-  {
-    id: 'm7',
-    title: 'Growth Product Manager',
-    company: 'Razorpay',
-    meta: 'Razorpay · Hybrid · Bengaluru · 6d ago',
-    salary: '₹20–34L',
-    logo: 'R',
-    logoBg: '#EFF6FF',
-    logoColor: '#2563EB',
-    mode: 'Hybrid',
-    exp: '2+ yrs',
-    location: 'Bengaluru',
-    type: 'Full-time',
-    description: 'Lead checkout conversion rate optimization, merchant onboardings, and developer API experience for India leading payment gateway.',
-    skills: ['A/B Testing', 'Conversion Optimization', 'Product Analytics', 'SQL']
-  },
-  {
-    id: 'm8',
-    title: 'Visual & Brand Designer',
-    company: 'Zomato',
-    meta: 'Zomato · Onsite · Gurugram · 5d ago',
-    salary: '₹14–22L',
-    logo: 'Z',
-    logoBg: '#FEF2F2',
-    logoColor: '#DC2626',
-    mode: 'Onsite',
-    exp: '2+ yrs',
-    location: 'Gurugram',
-    type: 'Full-time',
-    description: 'Create memorable visual campaigns, quirky typography illustrations, and social brand collateral for millions of hungry foodies.',
-    skills: ['Illustration', 'Typography', 'Branding', 'Adobe Creative Suite']
-  },
-  {
-    id: 'm9',
-    title: 'Backend Node.js Developer',
-    company: 'Zepto',
-    meta: 'Zepto · Onsite · Mumbai · 2d ago',
-    salary: '₹16–28L',
-    logo: 'Z',
-    logoBg: '#FAF5FF',
-    logoColor: '#7C3AED',
-    mode: 'Onsite',
-    exp: '2+ yrs',
-    location: 'Mumbai',
-    type: 'Full-time',
-    description: 'Power real-time dispatch algorithms, microsecond dark store inventory routing, and 10-minute delivery backend logistics.',
-    skills: ['Node.js', 'PostgreSQL', 'Redis', 'Microservices', 'Kafka']
-  }
-];
+export type { JobItem };
+export { DEFAULT_JOBS };
 
 export const CATEGORIES_LIST = [
   { id: 'all', label: 'All Roles', icon: '🌟' },
@@ -206,8 +29,28 @@ export const CATEGORIES_LIST = [
 
 const ITEMS_PER_PAGE = 5;
 
+function normalizeSkillList(raw: unknown): string[] {
+  const arr = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? raw.split(',')
+      : [];
+  const cleaned = arr
+    .map((item) => {
+      if (typeof item === 'string') return item.trim();
+      if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>;
+        return String(obj.name || obj.skill || obj.label || obj.title || '').trim();
+      }
+      return '';
+    })
+    .filter(Boolean);
+  return Array.from(new Set(cleaned));
+}
+
 export default function ResumeCheckView({
   initialSearch = '',
+  initialJobId = '',
   currentUser,
   userRole,
   onLogout,
@@ -220,7 +63,8 @@ export default function ResumeCheckView({
   onOpenCandidateReg,
   onOpenResumeAnalyzer,
   onGoToPricing,
-  onUpgradePlan
+  onUpgradePlan,
+  onOpenJobDetail
 }: any) {
   const [searchQuery, setSearchQuery] = useState<string>(() => (typeof initialSearch === 'string' ? initialSearch : ''));
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -247,6 +91,7 @@ export default function ResumeCheckView({
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [expandedDescs, setExpandedDescs] = useState<Record<string, boolean>>({});
   const [appliedJobs, setAppliedJobs] = useState<Record<string, boolean>>({});
+  const [selectedSeoJobId, setSelectedSeoJobId] = useState<string>(initialJobId ? String(initialJobId) : '');
 
   const [liveJobs, setLiveJobs] = useState<JobItem[]>(DEFAULT_JOBS);
 
@@ -258,31 +103,33 @@ export default function ResumeCheckView({
   } catch (e) { }
 
   const activeUser = currentUser || storedUser;
+  const activePlanStr = typeof activeUser?.plan === 'string' ? activeUser.plan.toLowerCase() : '';
   const isUserPaid = !!(
     activeUser?.is_paid ||
-    (activeUser?.plan && activeUser.plan.toLowerCase() !== 'free' && activeUser.plan.toLowerCase() !== 'none') ||
+    (activePlanStr && activePlanStr !== 'free' && activePlanStr !== 'none') ||
     (typeof window !== 'undefined' && JSON.parse(localStorage.getItem('luco_user') || '{}')?.is_paid)
   );
 
   const candidateSkills: string[] = useMemo(() => {
     let sk: string[] = [];
-    if (Array.isArray(activeUser?.skills)) sk = activeUser.skills;
-    else if (typeof activeUser?.skills === 'string') sk = activeUser.skills.split(',').map((s: string) => s.trim());
-    else if (Array.isArray(activeUser?.profile?.skills)) sk = activeUser.profile.skills;
+    if (activeUser?.skills) sk = normalizeSkillList(activeUser.skills);
+    else if (activeUser?.profile?.skills) sk = normalizeSkillList(activeUser.profile.skills);
 
     try {
       const aiRaw = typeof window !== 'undefined'
         ? (window as any).latestAiAnalysis || JSON.parse(localStorage.getItem('luco_latest_ai_analysis') || 'null')
         : null;
-      if (aiRaw?.candidate?.skills && Array.isArray(aiRaw.candidate.skills)) {
-        sk = Array.from(new Set([...sk, ...aiRaw.candidate.skills]));
+      if (aiRaw?.candidate?.skills) {
+        sk = Array.from(new Set([...sk, ...normalizeSkillList(aiRaw.candidate.skills)]));
       }
     } catch (e) { }
 
-    return sk.filter(Boolean);
+    return normalizeSkillList(sk);
   }, [activeUser]);
 
-  const candidateRole = activeUser?.role || activeUser?.profile?.title || 'Professional';
+  const candidateRole = typeof (activeUser?.role || activeUser?.profile?.title) === 'string'
+    ? (activeUser?.role || activeUser?.profile?.title)
+    : 'Professional';
   const hasCandidateResume = candidateSkills.length > 0 || !!activeUser?.profile?.resume_url;
 
   // AI Match Evaluation logic for each scraped job vs candidate resume
@@ -298,25 +145,33 @@ export default function ResumeCheckView({
       };
     }
 
-    const jobText = (job.title + ' ' + (job.description || '') + ' ' + (job.skills || []).join(' ')).toLowerCase();
+    const safeTitle = String(job.title || '');
+    const safeDesc = String(job.description || '');
+    const safeJobSkills = normalizeSkillList(job.skills);
+    const jobText = `${safeTitle} ${safeDesc} ${safeJobSkills.join(' ')}`.toLowerCase();
     const jobWords = jobText.split(/\W+/).filter(Boolean);
 
     const matched = candidateSkills.filter(sk => {
-      const sLower = sk.toLowerCase();
-      return jobText.includes(sLower) || jobWords.includes(sLower);
+      const sLower = String(sk || '').toLowerCase();
+      return sLower ? (jobText.includes(sLower) || jobWords.includes(sLower)) : false;
     });
 
-    const jobRequiredKeywords = (job.skills && job.skills.length > 0)
-      ? job.skills
+    const jobRequiredKeywords = safeJobSkills.length > 0
+      ? safeJobSkills
       : ['React', 'TypeScript', 'System Design', 'Git', 'APIs', 'Performance Optimization', 'Architecture', 'State Management'];
 
     const missing = jobRequiredKeywords.filter(req => {
-      const rLower = req.toLowerCase();
-      return !candidateSkills.some(sk => sk.toLowerCase().includes(rLower) || rLower.includes(sk.toLowerCase()));
+      const rLower = String(req || '').toLowerCase();
+      if (!rLower) return false;
+      return !candidateSkills.some(sk => {
+        const sLower = String(sk || '').toLowerCase();
+        return sLower.includes(rLower) || rLower.includes(sLower);
+      });
     });
 
     const skillRatio = candidateSkills.length > 0 ? (matched.length / Math.min(candidateSkills.length, 5)) : 0.5;
-    const titleMatch = candidateRole && job.title.toLowerCase().includes(candidateRole.toLowerCase().split(' ')[0]) ? 0.35 : 0;
+    const roleHead = String(candidateRole || '').toLowerCase().split(' ')[0];
+    const titleMatch = roleHead && safeTitle.toLowerCase().includes(roleHead) ? 0.35 : 0;
     const rawScore = Math.min(96, Math.max(45, Math.round((skillRatio * 0.65 + titleMatch) * 100)));
 
     const isFit = rawScore >= 75;
@@ -473,6 +328,7 @@ export default function ResumeCheckView({
 
               return {
                 id: `scraped-${j.id || idx}`,
+                slug: j.slug || (j.id ? String(j.id) : ''),
                 title: jobTitle,
                 company: companyName,
                 meta: `${companyName} · ${j.work_mode || 'On-site'} · ${j.experience || '2+ yrs'} · Verified`,
@@ -486,7 +342,7 @@ export default function ResumeCheckView({
                 type: j.employment_type || 'Full-time',
                 description: j.description || `${jobTitle} at ${companyName}. Official verified opening on company portal.`,
                 applyUrl: j.apply_url || '',
-                skills: Array.isArray(j.skills) ? j.skills : [],
+                skills: normalizeSkillList(j.skills),
                 department: j.department || ''
               };
             });
@@ -548,11 +404,66 @@ export default function ResumeCheckView({
   };
 
   const toggleExpandDesc = (id: string) => {
-    setExpandedDescs((prev) => ({
-      ...prev,
-      [id]: !prev[id]
-    }));
+    setExpandedDescs((prev) => {
+      const opening = !prev[id];
+      if (opening) setSelectedSeoJobId(id);
+      return {
+        ...prev,
+        [id]: opening
+      };
+    });
   };
+
+  useEffect(() => {
+    if (!initialJobId || liveJobs.length === 0) return;
+    const rawId = String(initialJobId).replace(/^scraped-/, '');
+    const found = liveJobs.find((j) => String(j.id).replace(/^scraped-/, '') === rawId);
+    if (found) {
+      setExpandedCards((prev) => ({ ...prev, [found.id]: true }));
+      setExpandedDescs((prev) => ({ ...prev, [found.id]: true }));
+      setSelectedSeoJobId(found.id);
+    }
+  }, [initialJobId, liveJobs]);
+
+  useEffect(() => {
+    const cleanSelected = String(selectedSeoJobId || '').replace(/^scraped-/, '');
+    const matchedJob = cleanSelected
+      ? liveJobs.find((j) => String(j.id).replace(/^scraped-/, '') === cleanSelected)
+      : null;
+
+    if (matchedJob) {
+      const cleanId = String(matchedJob.id).replace(/^scraped-/, '');
+      const slugOrId = matchedJob.slug || cleanId;
+      updatePageSeo({
+        title: `${matchedJob.title} at ${matchedJob.company} – LucoHire`,
+        description: `${matchedJob.title} opening at ${matchedJob.company} (${matchedJob.location || 'India'}). Apply directly on LucoHire with ATS resume match insights.`,
+        canonicalUrl: `https://lucohire.com/jobs/${encodeURIComponent(slugOrId)}`,
+        jsonLd: buildJobPostingSchema({ ...matchedJob, id: cleanId }),
+      });
+    } else {
+      const sample = liveJobs.slice(0, 8);
+      updatePageSeo({
+        title: 'Verified Jobs & AI Resume Match – LucoHire',
+        description: 'Browse verified employer openings across India and check your ATS resume match score before applying on LucoHire.',
+        canonicalUrl: 'https://lucohire.com/jobs',
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'ItemList',
+          itemListElement: sample.map((j, idx) => ({
+            '@type': 'ListItem',
+            position: idx + 1,
+            item: buildJobPostingSchema({ ...j, id: String(j.id).replace(/^scraped-/, '') }),
+          })),
+        },
+      });
+    }
+  }, [selectedSeoJobId, liveJobs]);
+
+  useEffect(() => {
+    return () => {
+      setHomePageSeo();
+    };
+  }, []);
 
   const handleApply = (job: JobItem) => {
     const match = evaluateJobMatch(job);
@@ -724,12 +635,11 @@ export default function ResumeCheckView({
 
   return (
     <div className="luco-jobsearch-wrap" id="jobsTopSection">
-      <LiveStatsTopBar />
       <div className="pg">
         {/* TOP SEARCH & CONTROLS HEADER */}
         <header className="hd">
           <div className="bar">
-            <div className="bar-left">
+            <div className="bar-left" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
               <button
                 type="button"
                 className="back"
@@ -744,7 +654,7 @@ export default function ResumeCheckView({
               </button>
             </div>
             <span className="brand-badge">
-              ⚡ AI Job Search &amp; Resume Check
+              ⚡ AI Job Search &amp; Verified Openings
             </span>
           </div>
 
@@ -1050,7 +960,24 @@ export default function ResumeCheckView({
                         </span>
                         <div className="info">
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                            <h3 style={{ margin: 0 }}>{job.title}</h3>
+                            <h3 style={{ margin: 0 }}>
+                              {job.slug ? (
+                                <a
+                                  href={`/jobs/${encodeURIComponent(job.slug)}`}
+                                  style={{ color: 'inherit', textDecoration: 'none' }}
+                                  onClick={(e) => {
+                                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && onOpenJobDetail) {
+                                      e.preventDefault();
+                                      onOpenJobDetail(job.slug!);
+                                    }
+                                  }}
+                                >
+                                  {job.title}
+                                </a>
+                              ) : (
+                                job.title
+                              )}
+                            </h3>
                             {match.isFit && (
                               <span style={{
                                 background: '#ECFDF5',
@@ -1092,6 +1019,22 @@ export default function ResumeCheckView({
                           >
                             {isDescOpen ? 'Hide description' : 'See full description'}
                           </button>
+
+                          {job.slug && (
+                            <a
+                              href={`/jobs/${encodeURIComponent(job.slug)}`}
+                              className="desc"
+                              style={{ textDecoration: 'none', textAlign: 'center' }}
+                              onClick={(e) => {
+                                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && onOpenJobDetail) {
+                                  e.preventDefault();
+                                  onOpenJobDetail(job.slug!);
+                                }
+                              }}
+                            >
+                              View Details &amp; Insights →
+                            </a>
+                          )}
                         </div>
                       </div>
                     </div>

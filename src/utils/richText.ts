@@ -112,9 +112,27 @@ export function sanitizeRich(html: string): string {
  * Works seamlessly whether the source is rich HTML (from scrapers/ATS), escaped HTML, or markdown/plain text.
  * Ensures no raw HTML tags (e.g. <h2>, <p>, <ul>) are shown as plain text to the user.
  */
+export function cleanJobDescriptionText(raw: string): string {
+  if (!raw) return '';
+  return String(raw)
+    .split(/\r?\n/)
+    .filter((line) => {
+      const plain = line.replace(/\*\*/g, '').replace(/^[•\-*\s]+/, '').trim();
+      if (!plain) return true;
+      if (/^Organization\s*:/i.test(plain) && plain.includes('>')) return false;
+      if (/^Location\s*:/i.test(plain) && plain.includes('>')) return false;
+      if (/^Job\s*Code\s*:/i.test(plain)) return false;
+      if (/^[A-Z0-9]{2,6}-[A-Za-z &]+>[A-Za-z0-9 &>-]+$/i.test(plain)) return false;
+      return true;
+    })
+    .join('\n')
+    .trim();
+}
+
 export function formatJobDescriptionHtml(content?: string): string {
   if (!content || !content.trim()) return '';
-  let text = content.trim();
+  let text = cleanJobDescriptionText(content).trim();
+  if (!text) return '';
 
   // If text contains HTML-encoded tags like &lt;h2&gt; or &lt;p&gt;, decode them first
   if (/&lt;(h[1-6]|p|div|ul|ol|li|span|strong|b|em|br|a)\b/i.test(text)) {

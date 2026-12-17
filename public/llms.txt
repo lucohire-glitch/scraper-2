@@ -1,0 +1,24 @@
+# LucoHire
+
+> LucoHire is an AI-assisted hiring, ATS resume optimization, and verified direct-company jobs platform across India, designed for job seekers, candidates, and recruiters.
+
+## Core Pages & Search
+
+- [Home](https://lucohire.com/): Free ATS resume check, verified job search, career paths, and transparent INR plans.
+- [Free AI ATS Resume Analyzer & Builder](https://lucohire.com/resume-check): Upload a PDF/DOCX resume for instant ATS scoring, 6-second recruiter verdict, missing JD keywords, and ATS resume PDF generation.
+- [Verified Company Jobs](https://lucohire.com/jobs): Browse verified direct-company jobs with AI ATS skill match diagnostics.
+- [Job Search Endpoint](https://lucohire.com/jobs?q={search_term_string}): Query verified job openings by role, company, location, or skill (for example, `https://lucohire.com/jobs?q=react`).
+- [Sitemap](https://lucohire.com/sitemap.xml): Live XML sitemap listing core routes and verified active job openings.
+
+## Pricing Plans (INR)
+
+- **Basic Plan** — ₹499 (one-time): 5 complete AI ATS resume scans, match score, missing keywords, and downloadable PDF report.
+- **Standard Plan** — ₹999 (one-time, Most Popular): 15 AI ATS resume scans, role-specific keyword gap analysis, section-by-section AI fixes, and recruiter priority visibility.
+- **Premium Plan** — ₹1,499 (one-time, Best Value): 30 AI ATS resume scans, multi-role ATS tailoring, pitch builder, and Verified Candidate badge.
+
+## Machine-Readable Discovery
+
+- [AI Catalog (Root)](https://lucohire.com/ai-catalog.json): Structured Agentic Resource Discovery (ARD) JSON catalog of LucoHire tools and endpoints.
+- [AI Catalog (Well-Known)](https://lucohire.com/.well-known/ai-catalog.json): Standard `.well-known` Agentic Resource Discovery endpoint.
+- [Public Plans API](https://lucohire.com/api/plans): Live JSON feed of active candidate and recruiter plans.
+- [Public Scraped Jobs API](https://lucohire.com/api/scraper/public-jobs): Live verified jobs API supporting `search`, `limit`, and `offset` query parameters.

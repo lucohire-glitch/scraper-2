@@ -31,11 +31,17 @@ import {
   getAdminLiveStatsSettings,
   updateAdminLiveStatsSettings,
   LiveStatsAdminSettings,
+  getAdminOtpSettings,
+  updateAdminOtpSettings,
+  adminRequestForgotOtp,
+  adminVerifyResetPassword,
 } from '../api';
-import LucoLogo from './LucoLogo';
+import LucoLogo, { LucoBrand } from './LucoLogo';
+import { SUPPORTED_COUNTRIES } from '../utils/countryPricing';
 import './AdminPortal.css';
 import {
   Shield,
+  ShieldCheck,
   Users,
   UserCheck,
   Briefcase,
@@ -80,10 +86,22 @@ import {
   Receipt,
   Download,
   Copy,
+  Terminal,
+  KeyRound,
+  LayoutTemplate,
+  Filter,
+  RotateCcw,
 } from 'lucide-react';
 import AdminScraperView from './AdminScraperView';
+import AdminPortalScraperV2View from './AdminPortalScraperV2View';
 import AdminPagesManager from './AdminPagesManager';
 import AdminContactManager from './AdminContactManager';
+import AdminPromptsManager from './AdminPromptsManager';
+import AdminLandingContentManager from './AdminLandingContentManager';
+import AdminSecurityManager from './AdminSecurityManager';
+import AdminSeoHealthView from './AdminSeoHealthView';
+import AdminGrowthOsView from './AdminGrowthOsView';
+import AdminUserProfileModal from './AdminUserProfileModal';
 
 interface AdminPortalProps {
   onBackToSite: () => void;
@@ -105,13 +123,31 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [forgotOtpOpen, setForgotOtpOpen] = useState(false);
+  const [forgotOtpSent, setForgotOtpSent] = useState(false);
+  const [forgotOtpCode, setForgotOtpCode] = useState('');
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [forgotNewEmail, setForgotNewEmail] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotStatus, setForgotStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Dashboard & Users list states
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'all' | 'candidates' | 'recruiters' | 'plans' | 'paths' | 'scraper' | 'settings' | 'subscriptions' | 'pages' | 'contact' | 'livestats'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'all' | 'candidates' | 'recruiters' | 'plans' | 'paths' | 'scraper' | 'portal_scraper_v2' | 'seohealth' | 'growth_os' | 'settings' | 'subscriptions' | 'pages' | 'contact' | 'livestats' | 'otpsettings' | 'prompts' | 'landing' | 'security'>('dashboard');
   
-  // Live Stats Bar Configuration state (Real vs Demo data for website top bar)
-  const [liveStatsMode, setLiveStatsMode] = useState<'real' | 'demo'>('real');
+  // Sign Up OTP Control Settings (Candidate & Recruiter)
+  const [candidateOtpMode, setCandidateOtpMode] = useState<'email' | 'mobile' | 'both' | 'none'>('email');
+  const [recruiterOtpMode, setRecruiterOtpMode] = useState<'email' | 'mobile' | 'both' | 'none'>('email');
+  const [isSavingOtp, setIsSavingOtp] = useState(false);
+  const [otpSaveMsg, setOtpSaveMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Live Stats Bar Configuration state (Separate Jobs & Visitors Real vs Demo controls)
+  const [jobsMode, setJobsMode] = useState<'real' | 'demo'>('real');
+  const [visitorsMode, setVisitorsMode] = useState<'real' | 'demo'>('real');
+  const liveStatsMode: 'real' | 'demo' = jobsMode === 'demo' || visitorsMode === 'demo' ? 'demo' : 'real';
   const [demoJobsCount, setDemoJobsCount] = useState<number | string>(38500);
+  const [demoJobsMin, setDemoJobsMin] = useState<number | string>(38200);
+  const [demoJobsMax, setDemoJobsMax] = useState<number | string>(38900);
+  const [demoJobsUseRange, setDemoJobsUseRange] = useState<boolean>(true);
   const [demoVisitorsCount, setDemoVisitorsCount] = useState<number | string>(142);
   const [demoVisitorsMin, setDemoVisitorsMin] = useState<number | string>(120);
   const [demoVisitorsMax, setDemoVisitorsMax] = useState<number | string>(250);
@@ -130,8 +166,13 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
       getAdminLiveStatsSettings()
         .then(res => {
           if (res && res.success && res.config) {
-            setLiveStatsMode(res.config.mode || 'real');
+            const legacyMode = res.config.mode || 'real';
+            setJobsMode(res.config.jobs_mode || legacyMode);
+            setVisitorsMode(res.config.visitors_mode || legacyMode);
             setDemoJobsCount(res.config.demo_jobs_count ?? 38500);
+            setDemoJobsMin(res.config.demo_jobs_min ?? 38200);
+            setDemoJobsMax(res.config.demo_jobs_max ?? 38900);
+            setDemoJobsUseRange(res.config.demo_jobs_use_range ?? true);
             setDemoVisitorsCount(res.config.demo_visitors_count ?? 142);
             setDemoVisitorsMin(res.config.demo_visitors_min ?? 120);
             setDemoVisitorsMax(res.config.demo_visitors_max ?? 250);
@@ -142,16 +183,62 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
           }
         })
         .catch(err => console.warn('Failed to load live stats settings:', err));
+
+      getAdminOtpSettings()
+        .then(res => {
+          if (res && res.success) {
+            if (res.candidate_otp_mode) setCandidateOtpMode(res.candidate_otp_mode);
+            if (res.recruiter_otp_mode) setRecruiterOtpMode(res.recruiter_otp_mode);
+          }
+        })
+        .catch(err => console.warn('Failed to load OTP settings:', err));
+
+      fetch('/api/payment/key')
+        .then(r => r.json())
+        .then(d => {
+          if (d?.keyId) {
+            const mode: 'LIVE' | 'TEST' = d.mode === 'LIVE' || String(d.keyId).startsWith('rzp_live_') ? 'LIVE' : 'TEST';
+            const keyMasked = d.keyMasked || `${String(d.keyId).slice(0, 12)}...${String(d.keyId).slice(-4)}`;
+            setRazorpayKeyStatus({ mode, keyMasked });
+          }
+        })
+        .catch(() => {});
     }
   }, [isAuthenticated]);
+
+  const handleSaveOtpSettings = async () => {
+    setIsSavingOtp(true);
+    setOtpSaveMsg(null);
+    try {
+      const res = await updateAdminOtpSettings({
+        candidate_otp_mode: candidateOtpMode,
+        recruiter_otp_mode: recruiterOtpMode,
+      });
+      if (res && res.success) {
+        setOtpSaveMsg({ type: 'success', text: res.message || 'OTP settings saved successfully in database!' });
+        setTimeout(() => setOtpSaveMsg(null), 4000);
+      } else {
+        setOtpSaveMsg({ type: 'error', text: 'Failed to save OTP settings' });
+      }
+    } catch (err: any) {
+      setOtpSaveMsg({ type: 'error', text: err.message || 'Error saving OTP settings' });
+    } finally {
+      setIsSavingOtp(false);
+    }
+  };
 
   const handleSaveLiveStats = async () => {
     setIsSavingLiveStats(true);
     setLiveStatsSaveMsg(null);
     try {
       const res = await updateAdminLiveStatsSettings({
-        mode: liveStatsMode,
+        mode: jobsMode === 'demo' || visitorsMode === 'demo' ? 'demo' : 'real',
+        jobs_mode: jobsMode,
+        visitors_mode: visitorsMode,
         demo_jobs_count: Number(demoJobsCount) || 38500,
+        demo_jobs_min: Number(demoJobsMin) || 38200,
+        demo_jobs_max: Number(demoJobsMax) || 38900,
+        demo_jobs_use_range: demoJobsUseRange,
         demo_visitors_count: Number(demoVisitorsCount) || 142,
         demo_visitors_min: Number(demoVisitorsMin) || 120,
         demo_visitors_max: Number(demoVisitorsMax) || 250,
@@ -173,12 +260,98 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
   // Subscriptions & Payment state
   const [subscriptions, setSubscriptions] = useState<SubscriptionItem[]>([]);
   const [isLoadingSubscriptions, setIsLoadingSubscriptions] = useState(false);
+  const [razorpayKeyStatus, setRazorpayKeyStatus] = useState<{ mode: 'LIVE' | 'TEST'; keyMasked: string } | null>(null);
   const [subFilter, setSubFilter] = useState<'all' | 'captured' | 'created' | 'failed'>('all');
   const [subSearch, setSubSearch] = useState('');
+  const [subPeriod, setSubPeriod] = useState<'all' | 'today' | 'week' | 'month' | 'custom'>('all');
+  const [subDateFrom, setSubDateFrom] = useState('');
+  const [subDateTo, setSubDateTo] = useState('');
+  const [subRoleFilter, setSubRoleFilter] = useState('all');
+  const [subFieldFilter, setSubFieldFilter] = useState('all');
+  const [subLocationFilter, setSubLocationFilter] = useState('all');
   const [subPage, setSubPage] = useState<number>(1);
   const [subPageSize, setSubPageSize] = useState<number>(10);
   const [selectedReceipt, setSelectedReceipt] = useState<SubscriptionItem | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const subMeta = useMemo(() => {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const weekAgo = now.getTime() - 7 * 86400000;
+    const monthAgo = now.getTime() - 30 * 86400000;
+    const fieldsSet = new Set<string>();
+    const locationsSet = new Set<string>();
+    let todayPaid = 0;
+    let weekPaid = 0;
+    let monthPaid = 0;
+
+    for (const s of subscriptions) {
+      const f = (s.user_field || s.plan_name || '').trim();
+      if (f) fieldsSet.add(f);
+      const loc = [s.user_city, s.user_state].filter(Boolean).join(', ');
+      if (loc) locationsSet.add(loc);
+      if (s.status === 'captured' && s.created_at) {
+        const ts = new Date(s.created_at).getTime();
+        if (ts >= startOfToday) todayPaid++;
+        if (ts >= weekAgo) weekPaid++;
+        if (ts >= monthAgo) monthPaid++;
+      }
+    }
+
+    return {
+      todayPaid,
+      weekPaid,
+      monthPaid,
+      fields: Array.from(fieldsSet).sort(),
+      locations: Array.from(locationsSet).sort(),
+    };
+  }, [subscriptions]);
+
+  const filteredSubscriptions = useMemo(() => {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const weekAgo = now.getTime() - 7 * 86400000;
+    const monthAgo = now.getTime() - 30 * 86400000;
+    const q = subSearch.toLowerCase().trim();
+
+    return subscriptions.filter((s) => {
+      if (subFilter !== 'all' && s.status !== subFilter) return false;
+      if (subRoleFilter !== 'all' && (s.user_role || 'user') !== subRoleFilter) return false;
+
+      const fieldVal = (s.user_field || s.plan_name || '').trim();
+      if (subFieldFilter !== 'all' && fieldVal !== subFieldFilter) return false;
+
+      const locVal = [s.user_city, s.user_state].filter(Boolean).join(', ');
+      if (subLocationFilter !== 'all' && locVal !== subLocationFilter) return false;
+
+      if (subPeriod !== 'all' && s.created_at) {
+        const ts = new Date(s.created_at).getTime();
+        if (subPeriod === 'today' && ts < startOfToday) return false;
+        if (subPeriod === 'week' && ts < weekAgo) return false;
+        if (subPeriod === 'month' && ts < monthAgo) return false;
+        if (subPeriod === 'custom') {
+          const dayStr = new Date(s.created_at).toISOString().slice(0, 10);
+          if (subDateFrom && dayStr < subDateFrom) return false;
+          if (subDateTo && dayStr > subDateTo) return false;
+        }
+      }
+
+      if (q) {
+        const match =
+          (s.user_name && s.user_name.toLowerCase().includes(q)) ||
+          (s.user_email && s.user_email.toLowerCase().includes(q)) ||
+          (s.user_mobile && s.user_mobile.includes(q)) ||
+          (s.plan_name && s.plan_name.toLowerCase().includes(q)) ||
+          (fieldVal && fieldVal.toLowerCase().includes(q)) ||
+          (locVal && locVal.toLowerCase().includes(q)) ||
+          (s.razorpay_payment_id && s.razorpay_payment_id.toLowerCase().includes(q)) ||
+          (s.razorpay_order_id && s.razorpay_order_id.toLowerCase().includes(q));
+        if (!match) return false;
+      }
+
+      return true;
+    });
+  }, [subscriptions, subFilter, subSearch, subPeriod, subDateFrom, subDateTo, subRoleFilter, subFieldFilter, subLocationFilter]);
   // Auto-fetch subscriptions when tab is opened
   useEffect(() => {
     if (isAuthenticated && activeTab === 'subscriptions') {
@@ -207,6 +380,12 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
     totalAdmins: 0,
   });
   const [searchQuery, setSearchQuery] = useState('');
+  const [userPlanFilter, setUserPlanFilter] = useState<'all' | 'paid' | 'free'>('all');
+  const [userVerifyFilter, setUserVerifyFilter] = useState<'all' | 'verified' | 'pending' | 'flagged'>('all');
+  const [userLocationFilter, setUserLocationFilter] = useState('all');
+  const [userDateFrom, setUserDateFrom] = useState('');
+  const [userDateTo, setUserDateTo] = useState('');
+  const [selectedUserProfile, setSelectedUserProfile] = useState<{ id: number | string; role: 'candidate' | 'recruiter'; name?: string; email?: string } | null>(null);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
@@ -236,6 +415,10 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
     price_amount: '',
     price_unit: 'one-time',
     total_uses: 5,
+    cv_limit: 0,
+    is_custom: false,
+    is_boost_plan: false,
+    country_prices: {} as Record<string, { amount: number; currency: string; symbol?: string }>,
     badge: '',
     description: '',
     why_text: '',
@@ -268,7 +451,11 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
       category: defaultCat,
       price_amount: defaultCat === 'candidate' ? '₹499' : (defaultCat === 'freelancer' ? '₹49' : '₹1,499'),
       price_unit: defaultCat === 'candidate' ? 'one-time' : '/month',
-      total_uses: defaultCat === 'candidate' ? 5 : 5,
+      total_uses: defaultCat === 'recruiter' ? 0 : 5,
+      cv_limit: defaultCat === 'recruiter' ? 50 : 0,
+      is_custom: false,
+      is_boost_plan: false,
+      country_prices: {},
       badge: '',
       description: '',
       why_text: '',
@@ -289,7 +476,11 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
       category: (plan.category as any) || 'candidate',
       price_amount: plan.price_amount || '',
       price_unit: plan.price_unit || 'one-time',
-      total_uses: plan.total_uses !== undefined ? plan.total_uses : 5,
+      total_uses: plan.total_uses !== undefined ? plan.total_uses : (plan.category === 'recruiter' ? 0 : 5),
+      cv_limit: Number(plan.cv_limit) || 0,
+      is_custom: Boolean(plan.is_custom),
+      is_boost_plan: Boolean(plan.is_boost_plan),
+      country_prices: (plan.country_prices && typeof plan.country_prices === 'object') ? { ...plan.country_prices } : {},
       badge: plan.badge || '',
       description: plan.description || '',
       why_text: plan.why_text || '',
@@ -303,13 +494,24 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
   };
 
   const handleQuickAdjustUses = async (plan: PlanItem, delta: number) => {
-    const newUses = Math.max(1, (plan.total_uses ?? 5) + delta);
+    const newUses = Math.max(0, (plan.total_uses ?? 5) + delta);
     try {
       await adminUpdatePlan(plan.id, { total_uses: newUses });
       setPlans(prev => prev.map(p => p.id === plan.id ? { ...p, total_uses: newUses } : p));
       showToast(`Updated "${plan.name}" uses to ${newUses}`);
     } catch (err: any) {
       showToast(`Failed to update uses: ${err.message || 'Error'}`);
+    }
+  };
+
+  const handleQuickAdjustCvLimit = async (plan: PlanItem, delta: number) => {
+    const newCvLimit = Math.max(0, Number(plan.cv_limit || 0) + delta);
+    try {
+      await adminUpdatePlan(plan.id, { cv_limit: newCvLimit });
+      setPlans(prev => prev.map(p => p.id === plan.id ? { ...p, cv_limit: newCvLimit } : p));
+      showToast(`Updated "${plan.name}" CV view limit to ${newCvLimit}`);
+    } catch (err: any) {
+      showToast(`Failed to update CV limit: ${err.message || 'Error'}`);
     }
   };
 
@@ -331,12 +533,29 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
         .map((f) => f.trim())
         .filter(Boolean);
 
+      const cleanedCountryPrices: Record<string, { amount: number; currency: string; symbol?: string }> = {};
+      Object.entries(planForm.country_prices || {}).forEach(([code, entry]) => {
+        if (entry && Number(entry.amount) >= 0 && !Number.isNaN(Number(entry.amount))) {
+          cleanedCountryPrices[code] = {
+            amount: Number(entry.amount),
+            currency: entry.currency,
+            symbol: entry.symbol,
+          };
+        }
+      });
+
       const payload = {
         name: planForm.name.trim(),
         category: planForm.category,
         price_amount: planForm.price_amount.trim(),
         price_unit: planForm.price_unit.trim() || 'one-time',
-        total_uses: Math.max(1, Number(planForm.total_uses) || 5),
+        total_uses: planForm.category === 'recruiter' || planForm.is_boost_plan
+          ? Math.max(0, Number(planForm.total_uses) || 0)
+          : Math.max(1, Number(planForm.total_uses) || 5),
+        cv_limit: Math.max(0, Number(planForm.cv_limit) || 0),
+        is_custom: Boolean(planForm.is_custom),
+        is_boost_plan: Boolean(planForm.is_boost_plan),
+        country_prices: cleanedCountryPrices,
         badge: planForm.badge.trim(),
         description: planForm.description.trim(),
         why_text: planForm.why_text.trim(),
@@ -818,6 +1037,47 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
     showToast('Admin logged out successfully.');
   };
 
+  const handleRequestForgotOtp = async () => {
+    setForgotLoading(true);
+    setForgotStatus(null);
+    try {
+      const res = await adminRequestForgotOtp();
+      setForgotOtpSent(true);
+      setForgotStatus({ type: 'ok', text: res.message || `OTP sent to ${res.destination}` });
+    } catch (err: any) {
+      setForgotStatus({ type: 'err', text: err?.message || 'Failed to request reset OTP' });
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleVerifyForgotReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotOtpCode.trim() || forgotNewPassword.length < 6) {
+      setForgotStatus({ type: 'err', text: 'Enter the 6-digit OTP and a password (min 6 chars).' });
+      return;
+    }
+    setForgotLoading(true);
+    setForgotStatus(null);
+    try {
+      const res = await adminVerifyResetPassword({
+        otp: forgotOtpCode.trim(),
+        newPassword: forgotNewPassword,
+        newEmail: forgotNewEmail.trim() || undefined,
+      });
+      setForgotOtpOpen(false);
+      setForgotOtpSent(false);
+      setForgotOtpCode('');
+      setForgotNewPassword('');
+      if (res.email) setEmail(res.email);
+      showToast(res.message || 'Admin password updated! Please sign in.');
+    } catch (err: any) {
+      setForgotStatus({ type: 'err', text: err?.message || 'Invalid OTP or reset failed' });
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
   // Delete operation
   const confirmDelete = async () => {
     if (!userToDelete) return;
@@ -840,13 +1100,52 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
     }
   };
 
-  // Filtered users list based on active tab and search query
+  const userLocations = useMemo(() => {
+    const locs = new Set<string>();
+    users.forEach((u) => {
+      const l = [u.city, u.state].filter(Boolean).join(', ');
+      if (l) locs.add(l);
+    });
+    return Array.from(locs).sort();
+  }, [users]);
+
+  // Filtered users list based on active tab, search query, and dynamic filters
   const filteredUsers = useMemo(() => {
     let list = users;
     if (activeTab === 'candidates') {
       list = list.filter((u) => u.role === 'candidate');
     } else if (activeTab === 'recruiters') {
       list = list.filter((u) => u.role === 'recruiter');
+    }
+
+    if (userPlanFilter === 'paid') {
+      list = list.filter((u) => {
+        const planStr = String(u.plan || '').toLowerCase();
+        return Boolean(planStr && planStr !== 'free' && !planStr.includes('free'));
+      });
+    } else if (userPlanFilter === 'free') {
+      list = list.filter((u) => {
+        const planStr = String(u.plan || '').toLowerCase();
+        return !planStr || planStr === 'free' || planStr.includes('free');
+      });
+    }
+
+    if (userVerifyFilter !== 'all') {
+      list = list.filter((u) => (u.verification_status || 'pending') === userVerifyFilter);
+    }
+
+    if (userLocationFilter !== 'all') {
+      list = list.filter((u) => [u.city, u.state].filter(Boolean).join(', ') === userLocationFilter);
+    }
+
+    if (userDateFrom || userDateTo) {
+      list = list.filter((u) => {
+        if (!u.created_at) return false;
+        const dStr = new Date(u.created_at).toISOString().slice(0, 10);
+        if (userDateFrom && dStr < userDateFrom) return false;
+        if (userDateTo && dStr > userDateTo) return false;
+        return true;
+      });
     }
 
     if (!searchQuery.trim()) return list;
@@ -871,12 +1170,12 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
         role.includes(query)
       );
     });
-  }, [users, activeTab, searchQuery]);
+  }, [users, activeTab, searchQuery, userPlanFilter, userVerifyFilter, userLocationFilter, userDateFrom, userDateTo]);
 
   // Reset pagination when filter or search changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, activeTab, pageSize]);
+  }, [searchQuery, activeTab, pageSize, userPlanFilter, userVerifyFilter, userLocationFilter, userDateFrom, userDateTo]);
 
   // Pagination calculations
   const totalPages = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
@@ -980,7 +1279,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
         title: `${u.name || 'New user'} registered`,
         subtitle:
           u.role === 'candidate'
-            ? `Joined as Freelancer (${u.title || 'Candidate'})`
+            ? `Joined as ${freelancersEnabled ? 'Freelancer' : 'Candidate'} (${u.title || 'Job Seeker'})`
             : `Joined as Employer (${u.company || 'Recruiter'})`,
         time: u.created_at,
         icon: u.role === 'candidate' ? UserCheck : Briefcase,
@@ -1013,15 +1312,9 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
         <div className="admin-auth-screen">
           <div className="admin-auth-box">
             <div className="admin-auth-header">
-              {/* Exact Landing Page Logo Header */}
-              <div className="admin-brand-logo-center" onClick={onBackToSite}>
-                <div className="admin-brand-logo-icon">
-                  <LucoLogo size={20} />
-                </div>
-                <div className="admin-brand-logo-text">
-                  <span className="luco">Luco</span>
-                  <span className="hire">Hire</span>
-                </div>
+              {/* Exact Unified LucoHire Brand Header */}
+              <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12 }}>
+                <LucoBrand size="lg" onClick={onBackToSite} />
               </div>
 
               <div>
@@ -1147,6 +1440,116 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
               </button>
             </form>
 
+            {hasExistingAdmin && (
+              <div style={{ marginTop: 12, textAlign: 'center' }}>
+                <button
+                  type="button"
+                  onClick={() => { setForgotOtpOpen((prev) => !prev); setForgotStatus(null); }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#4F46E5',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                  }}
+                >
+                  {forgotOtpOpen ? 'Hide Forgot Password' : 'Forgot Admin Password? (OTP to lucohire@gmail.com)'}
+                </button>
+              </div>
+            )}
+
+            {forgotOtpOpen && (
+              <div style={{ marginTop: 14, padding: 14, borderRadius: 10, background: '#F8FAFC', border: '1px solid #CBD5E1', textAlign: 'left' }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: '#0F172A', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <KeyRound size={15} color="#4F46E5" /> Admin Emergency Password Reset
+                </div>
+                <p style={{ fontSize: 12, color: '#475569', margin: '0 0 10px' }}>
+                  OTP is dispatched exclusively to the official LucoHire recovery mailbox: <b>lucohire@gmail.com</b>.
+                </p>
+                {forgotStatus && (
+                  <div style={{
+                    padding: '8px 10px',
+                    borderRadius: 6,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    marginBottom: 10,
+                    background: forgotStatus.type === 'ok' ? '#ECFDF5' : '#FEF2F2',
+                    color: forgotStatus.type === 'ok' ? '#065F46' : '#991B1B',
+                    border: `1px solid ${forgotStatus.type === 'ok' ? '#A7F3D0' : '#FECACA'}`,
+                  }}>
+                    {forgotStatus.text}
+                  </div>
+                )}
+                {!forgotOtpSent ? (
+                  <button
+                    type="button"
+                    onClick={handleRequestForgotOtp}
+                    disabled={forgotLoading}
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: 8,
+                      border: 'none',
+                      background: '#4F46E5',
+                      color: '#FFFFFF',
+                      fontWeight: 700,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {forgotLoading ? 'Sending OTP...' : 'Send 6-Digit OTP to lucohire@gmail.com'}
+                  </button>
+                ) : (
+                  <form onSubmit={handleVerifyForgotReset} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <input
+                      type="text"
+                      placeholder="Enter 6-digit OTP"
+                      className="admin-field-input"
+                      style={{ paddingLeft: 12 }}
+                      value={forgotOtpCode}
+                      onChange={(e) => setForgotOtpCode(e.target.value)}
+                      required
+                    />
+                    <input
+                      type="password"
+                      placeholder="New Admin Password (min 6 chars)"
+                      className="admin-field-input"
+                      style={{ paddingLeft: 12 }}
+                      value={forgotNewPassword}
+                      onChange={(e) => setForgotNewPassword(e.target.value)}
+                      required
+                    />
+                    <input
+                      type="email"
+                      placeholder="Optional: New Admin Login Email"
+                      className="admin-field-input"
+                      style={{ paddingLeft: 12 }}
+                      value={forgotNewEmail}
+                      onChange={(e) => setForgotNewEmail(e.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      disabled={forgotLoading}
+                      style={{
+                        padding: '10px 14px',
+                        borderRadius: 8,
+                        border: 'none',
+                        background: '#4F46E5',
+                        color: '#FFFFFF',
+                        fontWeight: 700,
+                        fontSize: 13,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {forgotLoading ? 'Verifying & Resetting...' : 'Verify OTP & Reset Password'}
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
             <button type="button" className="admin-return-link" onClick={onBackToSite}>
               <ArrowLeft size={14} />
               Return to LucoHire Website
@@ -1181,7 +1584,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
           </div>
           <h2 className="admin-panel-title" style={{ fontSize: 18, margin: '4px 0 2px' }}>Live Jobs &amp; Live Visitors Display Bar</h2>
           <p className="admin-panel-subtitle" style={{ fontSize: 13, color: '#64748B' }}>
-            Website ke top par dikhne wale <b>"Live Jobs: X | Live Visitors: Y"</b> bar ka control (Real vs Demo data).
+            Website ke top par dikhne wale <b>Live Jobs</b> aur <b>Live Visitors</b> ke liye alag-alag Real/Demo control (Demo number har 2 second me auto change hota hai).
           </p>
         </div>
 
@@ -1202,207 +1605,241 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22C55E', boxShadow: '0 0 8px #22C55E' }} />
             <span>Top Bar Preview:</span>
             <span style={{ color: '#38BDF8', fontWeight: 700 }}>
-              Live Jobs: {liveStatsMode === 'real' ? realPreview.jobs_formatted : (typeof demoJobsCount === 'number' ? Number(demoJobsCount).toLocaleString() : demoJobsCount)}
+              Live Jobs: {jobsMode === 'real' ? realPreview.jobs_formatted : (demoJobsUseRange ? `${Number(demoJobsMin).toLocaleString()}–${Number(demoJobsMax).toLocaleString()}` : Number(demoJobsCount || 0).toLocaleString())}
             </span>
             <span style={{ color: '#64748B' }}>|</span>
             <span style={{ color: '#38BDF8', fontWeight: 700 }}>
-              Live Visitors: {liveStatsMode === 'real' ? realPreview.visitors_formatted : (demoUseRange ? `${demoVisitorsMin}–${demoVisitorsMax}` : demoVisitorsCount)}
+              Live Visitors: {visitorsMode === 'real' ? realPreview.visitors_formatted : (demoUseRange ? `${demoVisitorsMin}–${demoVisitorsMax}` : demoVisitorsCount)}
             </span>
           </div>
           <span style={{ fontSize: 11, color: '#64748B' }}>
-            Current Mode: <b style={{ color: liveStatsMode === 'real' ? '#16A34A' : '#D97706' }}>{liveStatsMode === 'real' ? 'REAL DATABASE MODE' : 'DEMO MODE'}</b>
+            Jobs: <b style={{ color: jobsMode === 'real' ? '#16A34A' : '#4F46E5' }}>{jobsMode.toUpperCase()}</b> · Visitors: <b style={{ color: visitorsMode === 'real' ? '#16A34A' : '#4F46E5' }}>{visitorsMode.toUpperCase()}</b>
           </span>
         </div>
       </div>
 
-      {/* Real vs Demo Mode Switch Buttons */}
-      <div style={{ background: '#F8FAFC', padding: 18, borderRadius: 12, border: '1px solid #E2E8F0', marginBottom: 20 }}>
-        <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10 }}>
-          1. Select Data Source Mode
-        </label>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
-          <div
-            onClick={() => setLiveStatsMode('real')}
-            style={{
-              cursor: 'pointer',
-              border: liveStatsMode === 'real' ? '2px solid #16A34A' : '1px solid #CBD5E1',
-              background: liveStatsMode === 'real' ? '#F0FDF4' : '#FFFFFF',
-              borderRadius: 12,
-              padding: '14px 16px',
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: 12,
-              transition: 'all 0.15s ease'
-            }}
-          >
-            <div style={{
-              width: 20,
-              height: 20,
-              borderRadius: '50%',
-              border: liveStatsMode === 'real' ? '6px solid #16A34A' : '2px solid #94A3B8',
-              background: '#fff',
-              marginTop: 2,
-              flexShrink: 0
-            }} />
+      {/* Separate Demo / Real Control Cards: 1) Live Jobs, 2) Live Visitors */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, marginBottom: 20 }}>
+        {/* BOX 1: LIVE JOBS SETTING */}
+        <div style={{ background: '#F8FAFC', padding: 18, borderRadius: 12, border: '1px solid #E2E8F0' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8 }}>
             <div>
-              <div style={{ fontWeight: 700, fontSize: 14, color: '#0F172A', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span>Real Data (Database)</span>
-                {liveStatsMode === 'real' && <span style={{ background: '#DCFCE7', color: '#15803D', fontSize: 10, padding: '2px 6px', borderRadius: 4, fontWeight: 700 }}>ACTIVE</span>}
-              </div>
-              <p style={{ margin: '4px 0 0', fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
-                Database se asli count aayega. Current active jobs: <b>{realPreview.jobs_formatted}</b> | Active real visitors: <b>{realPreview.visitors_formatted}</b>.
-              </p>
+              <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 700, color: '#0F172A' }}>1. Live Jobs Setting</h3>
+              <span style={{ fontSize: 11.5, color: '#64748B' }}>Real database jobs ({realPreview.jobs_formatted}) ya Demo jobs</span>
             </div>
+            <span style={{
+              fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 999,
+              background: jobsMode === 'real' ? '#DCFCE7' : '#E0E7FF',
+              color: jobsMode === 'real' ? '#15803D' : '#4338CA'
+            }}>
+              {jobsMode === 'real' ? 'REAL DB' : 'DEMO (2s LIVE)'}
+            </span>
           </div>
 
-          <div
-            onClick={() => setLiveStatsMode('demo')}
-            style={{
-              cursor: 'pointer',
-              border: liveStatsMode === 'demo' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
-              background: liveStatsMode === 'demo' ? '#EEF2FF' : '#FFFFFF',
-              borderRadius: 12,
-              padding: '14px 16px',
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: 12,
-              transition: 'all 0.15s ease'
-            }}
-          >
-            <div style={{
-              width: 20,
-              height: 20,
-              borderRadius: '50%',
-              border: liveStatsMode === 'demo' ? '6px solid #4F46E5' : '2px solid #94A3B8',
-              background: '#fff',
-              marginTop: 2,
-              flexShrink: 0
-            }} />
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 14, color: '#0F172A', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span>Demo Data (Admin Custom)</span>
-                {liveStatsMode === 'demo' && <span style={{ background: '#E0E7FF', color: '#4338CA', fontSize: 10, padding: '2px 6px', borderRadius: 4, fontWeight: 700 }}>ACTIVE</span>}
-              </div>
-              <p style={{ margin: '4px 0 0', fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
-                Admin ka set kiya hua custom number ya range dikhega (e.g. 38,500 jobs aur 120–250 visitors).
-              </p>
-            </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 14 }}>
+            <button
+              type="button"
+              onClick={() => setJobsMode('real')}
+              style={{
+                padding: '10px 12px', borderRadius: 9, cursor: 'pointer', textAlign: 'left',
+                border: jobsMode === 'real' ? '2px solid #16A34A' : '1px solid #CBD5E1',
+                background: jobsMode === 'real' ? '#F0FDF4' : '#FFFFFF',
+              }}
+            >
+              <div style={{ fontWeight: 700, fontSize: 13, color: '#0F172A' }}>Real Jobs Count</div>
+              <div style={{ fontSize: 11, color: '#475569' }}>DB: {realPreview.jobs_formatted} active</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setJobsMode('demo')}
+              style={{
+                padding: '10px 12px', borderRadius: 9, cursor: 'pointer', textAlign: 'left',
+                border: jobsMode === 'demo' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                background: jobsMode === 'demo' ? '#EEF2FF' : '#FFFFFF',
+              }}
+            >
+              <div style={{ fontWeight: 700, fontSize: 13, color: '#0F172A' }}>Demo Jobs</div>
+              <div style={{ fontSize: 11, color: '#475569' }}>Changes every 2s</div>
+            </button>
           </div>
+
+          {jobsMode === 'demo' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 6, borderTop: '1px dashed #CBD5E1' }}>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => setDemoJobsUseRange(true)}
+                  style={{
+                    flex: 1, padding: '7px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                    border: demoJobsUseRange ? '1.5px solid #4F46E5' : '1px solid #CBD5E1',
+                    background: demoJobsUseRange ? '#EEF2FF' : '#fff',
+                    color: demoJobsUseRange ? '#4338CA' : '#475569',
+                  }}
+                >
+                  Auto Range (Min–Max)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDemoJobsUseRange(false)}
+                  style={{
+                    flex: 1, padding: '7px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                    border: !demoJobsUseRange ? '1.5px solid #4F46E5' : '1px solid #CBD5E1',
+                    background: !demoJobsUseRange ? '#EEF2FF' : '#fff',
+                    color: !demoJobsUseRange ? '#4338CA' : '#475569',
+                  }}
+                >
+                  Base Number (±Live)
+                </button>
+              </div>
+              {demoJobsUseRange ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#1E293B', marginBottom: 4 }}>Min Jobs</label>
+                    <input
+                      type="number"
+                      value={demoJobsMin}
+                      onChange={(e) => setDemoJobsMin(e.target.value)}
+                      placeholder="38200"
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#1E293B', marginBottom: 4 }}>Max Jobs</label>
+                    <input
+                      type="number"
+                      value={demoJobsMax}
+                      onChange={(e) => setDemoJobsMax(e.target.value)}
+                      placeholder="38900"
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#1E293B', marginBottom: 4 }}>Demo Live Jobs Base</label>
+                  <input
+                    type="number"
+                    value={demoJobsCount}
+                    onChange={(e) => setDemoJobsCount(e.target.value)}
+                    placeholder="e.g. 38500"
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
-      </div>
 
-      {/* Demo Configuration Fields (Visible when Demo mode is selected) */}
-      {liveStatsMode === 'demo' && (
-        <div style={{ background: '#F8FAFC', padding: 18, borderRadius: 12, border: '1px solid #E2E8F0', marginBottom: 20 }}>
-          <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 12 }}>
-            2. Configure Demo Numbers &amp; Range
-          </label>
-          
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
+        {/* BOX 2: LIVE VISITORS SETTING */}
+        <div style={{ background: '#F8FAFC', padding: 18, borderRadius: 12, border: '1px solid #E2E8F0' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8 }}>
             <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1E293B', marginBottom: 6 }}>
-                Demo Live Jobs Count
-              </label>
-              <input
-                type="number"
-                value={demoJobsCount}
-                onChange={(e) => setDemoJobsCount(e.target.value)}
-                className="admin-field-input"
-                placeholder="e.g. 38500"
-                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
-              />
-              <span style={{ fontSize: 11, color: '#64748B', marginTop: 4, display: 'block' }}>
-                Website par: <b>Live Jobs: {Number(demoJobsCount || 0).toLocaleString()}</b>
-              </span>
+              <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 700, color: '#0F172A' }}>2. Live Visitors Setting</h3>
+              <span style={{ fontSize: 11.5, color: '#64748B' }}>Real active visitors ({realPreview.visitors_formatted}) ya Demo visitors</span>
             </div>
+            <span style={{
+              fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 999,
+              background: visitorsMode === 'real' ? '#DCFCE7' : '#E0E7FF',
+              color: visitorsMode === 'real' ? '#15803D' : '#4338CA'
+            }}>
+              {visitorsMode === 'real' ? 'REAL DB' : 'DEMO (2s LIVE)'}
+            </span>
+          </div>
 
-            <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1E293B', marginBottom: 6 }}>
-                Visitors Display Mode
-              </label>
-              <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 14 }}>
+            <button
+              type="button"
+              onClick={() => setVisitorsMode('real')}
+              style={{
+                padding: '10px 12px', borderRadius: 9, cursor: 'pointer', textAlign: 'left',
+                border: visitorsMode === 'real' ? '2px solid #16A34A' : '1px solid #CBD5E1',
+                background: visitorsMode === 'real' ? '#F0FDF4' : '#FFFFFF',
+              }}
+            >
+              <div style={{ fontWeight: 700, fontSize: 13, color: '#0F172A' }}>Real Visitors</div>
+              <div style={{ fontSize: 11, color: '#475569' }}>Live: {realPreview.visitors_formatted} active</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setVisitorsMode('demo')}
+              style={{
+                padding: '10px 12px', borderRadius: 9, cursor: 'pointer', textAlign: 'left',
+                border: visitorsMode === 'demo' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                background: visitorsMode === 'demo' ? '#EEF2FF' : '#FFFFFF',
+              }}
+            >
+              <div style={{ fontWeight: 700, fontSize: 13, color: '#0F172A' }}>Demo Visitors</div>
+              <div style={{ fontSize: 11, color: '#475569' }}>Changes every 2s</div>
+            </button>
+          </div>
+
+          {visitorsMode === 'demo' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 6, borderTop: '1px dashed #CBD5E1' }}>
+              <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   type="button"
                   onClick={() => setDemoUseRange(true)}
                   style={{
-                    padding: '8px 12px',
-                    borderRadius: 6,
+                    flex: 1, padding: '7px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer',
                     border: demoUseRange ? '1.5px solid #4F46E5' : '1px solid #CBD5E1',
                     background: demoUseRange ? '#EEF2FF' : '#fff',
                     color: demoUseRange ? '#4338CA' : '#475569',
-                    fontWeight: 600,
-                    fontSize: 12,
-                    cursor: 'pointer'
                   }}
                 >
-                  Dynamic Range (Min–Max)
+                  Auto Range (Min–Max)
                 </button>
                 <button
                   type="button"
                   onClick={() => setDemoUseRange(false)}
                   style={{
-                    padding: '8px 12px',
-                    borderRadius: 6,
+                    flex: 1, padding: '7px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer',
                     border: !demoUseRange ? '1.5px solid #4F46E5' : '1px solid #CBD5E1',
                     background: !demoUseRange ? '#EEF2FF' : '#fff',
                     color: !demoUseRange ? '#4338CA' : '#475569',
-                    fontWeight: 600,
-                    fontSize: 12,
-                    cursor: 'pointer'
                   }}
                 >
-                  Fixed Number
+                  Base Number (±Live)
                 </button>
               </div>
+              {demoUseRange ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#1E293B', marginBottom: 4 }}>Min Visitors</label>
+                    <input
+                      type="number"
+                      value={demoVisitorsMin}
+                      onChange={(e) => setDemoVisitorsMin(e.target.value)}
+                      placeholder="120"
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#1E293B', marginBottom: 4 }}>Max Visitors</label>
+                    <input
+                      type="number"
+                      value={demoVisitorsMax}
+                      onChange={(e) => setDemoVisitorsMax(e.target.value)}
+                      placeholder="250"
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: '#1E293B', marginBottom: 4 }}>Demo Visitors Base</label>
+                  <input
+                    type="number"
+                    value={demoVisitorsCount}
+                    onChange={(e) => setDemoVisitorsCount(e.target.value)}
+                    placeholder="e.g. 142"
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
+                  />
+                </div>
+              )}
             </div>
-
-            {demoUseRange ? (
-              <>
-                <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1E293B', marginBottom: 6 }}>
-                    Min Visitors Range
-                  </label>
-                  <input
-                    type="number"
-                    value={demoVisitorsMin}
-                    onChange={(e) => setDemoVisitorsMin(e.target.value)}
-                    className="admin-field-input"
-                    placeholder="e.g. 120"
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1E293B', marginBottom: 6 }}>
-                    Max Visitors Range
-                  </label>
-                  <input
-                    type="number"
-                    value={demoVisitorsMax}
-                    onChange={(e) => setDemoVisitorsMax(e.target.value)}
-                    className="admin-field-input"
-                    placeholder="e.g. 250"
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
-                  />
-                </div>
-              </>
-            ) : (
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1E293B', marginBottom: 6 }}>
-                  Fixed Live Visitors Count
-                </label>
-                <input
-                  type="number"
-                  value={demoVisitorsCount}
-                  onChange={(e) => setDemoVisitorsCount(e.target.value)}
-                  className="admin-field-input"
-                  placeholder="e.g. 142"
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 13, background: '#fff', boxSizing: 'border-box' }}
-                />
-              </div>
-            )}
-          </div>
+          )}
         </div>
-      )}
+      </div>
 
       {/* Action & Save Section */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, paddingTop: 4 }}>
@@ -1447,7 +1884,285 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
         </div>
 
         <span style={{ fontSize: 11.5, color: '#64748B' }}>
-          ✓ Saved in PostgreSQL database (<code>site_settings</code>). Code badle bina live switch hota hai.
+          ✓ Jobs aur Visitors dono alag-alag control hote hain · Demo numbers har 2 second me live badalte hain.
+        </span>
+      </div>
+    </div>
+  );
+
+  const renderOtpSettingsCard = () => (
+    <div className="admin-card-panel" style={{ marginBottom: 24, border: '1px solid #E2E8F0', background: '#FFFFFF', borderRadius: 16, padding: '24px 26px', boxShadow: '0 4px 12px rgba(15, 23, 42, 0.04)' }}>
+      <div className="admin-panel-header" style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <div className="admin-panel-badge" style={{ background: '#EEF2FF', color: '#4F46E5', borderColor: '#C7D2FE' }}>
+            <ShieldCheck size={12} />
+            SIGN UP OTP ENGINE
+          </div>
+          <h2 className="admin-panel-title" style={{ fontSize: 18, margin: '4px 0 2px' }}>Sign Up OTP Control Settings</h2>
+          <p className="admin-panel-subtitle" style={{ fontSize: 13, color: '#64748B' }}>
+            Candidate aur Recruiter sign up ke liye alag-alag setting: <b>Email OTP / Mobile OTP / Mail + Mobile Both / OTP Band</b>.
+          </p>
+        </div>
+
+        {/* Current status badges */}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '6px 12px', fontSize: 12 }}>
+            <span style={{ color: '#64748B' }}>Candidate OTP: </span>
+            <b style={{ color: candidateOtpMode === 'none' ? '#DC2626' : '#2563EB' }}>
+              {candidateOtpMode === 'email' ? '📧 Email OTP' : candidateOtpMode === 'mobile' ? '📱 Mobile OTP' : candidateOtpMode === 'both' ? '🔐 Mail + Mobile Both' : '🚫 OTP Band'}
+            </b>
+          </div>
+          <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 8, padding: '6px 12px', fontSize: 12 }}>
+            <span style={{ color: '#64748B' }}>Recruiter OTP: </span>
+            <b style={{ color: recruiterOtpMode === 'none' ? '#DC2626' : '#2563EB' }}>
+              {recruiterOtpMode === 'email' ? '📧 Email OTP' : recruiterOtpMode === 'mobile' ? '📱 Mobile OTP' : recruiterOtpMode === 'both' ? '🔐 Mail + Mobile Both' : '🚫 OTP Band'}
+            </b>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, marginBottom: 20 }}>
+        {/* CANDIDATE OTP BOX */}
+        <div style={{ background: '#F8FAFC', padding: 18, borderRadius: 12, border: '1px solid #E2E8F0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <span style={{ fontSize: 18 }}>💼</span>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#1E293B' }}>Candidate Sign Up OTP Setting</h3>
+              <span style={{ fontSize: 11.5, color: '#64748B' }}>Freelancer / job seeker registration</span>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
+            {/* Email OTP Option */}
+            <label
+              onClick={() => setCandidateOtpMode('email')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 9,
+                cursor: 'pointer',
+                border: candidateOtpMode === 'email' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                background: candidateOtpMode === 'email' ? '#EEF2FF' : '#FFFFFF',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <input type="radio" checked={candidateOtpMode === 'email'} onChange={() => setCandidateOtpMode('email')} style={{ accentColor: '#4F46E5' }} />
+              <div style={{ flex: 1 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#1E293B' }}>📧 Email OTP</span>
+                <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>Candidate ko Email par OTP verify karna padega</span>
+              </div>
+            </label>
+
+            {/* Mobile OTP Option */}
+            <label
+              onClick={() => setCandidateOtpMode('mobile')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 9,
+                cursor: 'pointer',
+                border: candidateOtpMode === 'mobile' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                background: candidateOtpMode === 'mobile' ? '#EEF2FF' : '#FFFFFF',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <input type="radio" checked={candidateOtpMode === 'mobile'} onChange={() => setCandidateOtpMode('mobile')} style={{ accentColor: '#4F46E5' }} />
+              <div style={{ flex: 1 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#1E293B' }}>📱 Mobile OTP</span>
+                <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>Candidate ko 10-digit mobile number par OTP verify karna hoga</span>
+              </div>
+            </label>
+
+            {/* Both Mail & Mobile Mandatory Option */}
+            <label
+              onClick={() => setCandidateOtpMode('both')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 9,
+                cursor: 'pointer',
+                border: candidateOtpMode === 'both' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                background: candidateOtpMode === 'both' ? '#EEF2FF' : '#FFFFFF',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <input type="radio" checked={candidateOtpMode === 'both'} onChange={() => setCandidateOtpMode('both')} style={{ accentColor: '#4F46E5' }} />
+              <div style={{ flex: 1 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#1E293B' }}>🔐 Mail &amp; Mobile OTP (Both Mandatory)</span>
+                <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>Candidate ko Email aur Mobile dono par OTP verify karna compulsory hoga</span>
+              </div>
+            </label>
+
+            {/* OTP Band Option */}
+            <label
+              onClick={() => setCandidateOtpMode('none')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 9,
+                cursor: 'pointer',
+                border: candidateOtpMode === 'none' ? '2px solid #DC2626' : '1px solid #CBD5E1',
+                background: candidateOtpMode === 'none' ? '#FEF2F2' : '#FFFFFF',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <input type="radio" checked={candidateOtpMode === 'none'} onChange={() => setCandidateOtpMode('none')} style={{ accentColor: '#DC2626' }} />
+              <div style={{ flex: 1 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#1E293B' }}>🚫 OTP Band (Direct Sign Up)</span>
+                <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>Bina kisi OTP ke turant account ban jayega</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        {/* RECRUITER OTP BOX */}
+        <div style={{ background: '#F8FAFC', padding: 18, borderRadius: 12, border: '1px solid #E2E8F0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <span style={{ fontSize: 18 }}>🏢</span>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#1E293B' }}>Recruiter Sign Up OTP Setting</h3>
+              <span style={{ fontSize: 11.5, color: '#64748B' }}>Company / employer registration</span>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
+            {/* Email OTP Option */}
+            <label
+              onClick={() => setRecruiterOtpMode('email')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 9,
+                cursor: 'pointer',
+                border: recruiterOtpMode === 'email' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                background: recruiterOtpMode === 'email' ? '#EEF2FF' : '#FFFFFF',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <input type="radio" checked={recruiterOtpMode === 'email'} onChange={() => setRecruiterOtpMode('email')} style={{ accentColor: '#4F46E5' }} />
+              <div style={{ flex: 1 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#1E293B' }}>📧 Work Email OTP</span>
+                <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>Recruiter ko Work Email par OTP verify karna padega</span>
+              </div>
+            </label>
+
+            {/* Mobile OTP Option */}
+            <label
+              onClick={() => setRecruiterOtpMode('mobile')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 9,
+                cursor: 'pointer',
+                border: recruiterOtpMode === 'mobile' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                background: recruiterOtpMode === 'mobile' ? '#EEF2FF' : '#FFFFFF',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <input type="radio" checked={recruiterOtpMode === 'mobile'} onChange={() => setRecruiterOtpMode('mobile')} style={{ accentColor: '#4F46E5' }} />
+              <div style={{ flex: 1 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#1E293B' }}>📱 Mobile OTP</span>
+                <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>Recruiter ko Mobile number par OTP verify karna hoga</span>
+              </div>
+            </label>
+
+            {/* Both Mail & Mobile Mandatory Option */}
+            <label
+              onClick={() => setRecruiterOtpMode('both')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 9,
+                cursor: 'pointer',
+                border: recruiterOtpMode === 'both' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                background: recruiterOtpMode === 'both' ? '#EEF2FF' : '#FFFFFF',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <input type="radio" checked={recruiterOtpMode === 'both'} onChange={() => setRecruiterOtpMode('both')} style={{ accentColor: '#4F46E5' }} />
+              <div style={{ flex: 1 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#1E293B' }}>🔐 Mail &amp; Mobile OTP (Both Mandatory)</span>
+                <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>Recruiter ko Work Email aur Mobile dono par OTP verify karna compulsory hoga</span>
+              </div>
+            </label>
+
+            {/* OTP Band Option */}
+            <label
+              onClick={() => setRecruiterOtpMode('none')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 14px',
+                borderRadius: 9,
+                cursor: 'pointer',
+                border: recruiterOtpMode === 'none' ? '2px solid #DC2626' : '1px solid #CBD5E1',
+                background: recruiterOtpMode === 'none' ? '#FEF2F2' : '#FFFFFF',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <input type="radio" checked={recruiterOtpMode === 'none'} onChange={() => setRecruiterOtpMode('none')} style={{ accentColor: '#DC2626' }} />
+              <div style={{ flex: 1 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#1E293B' }}>🚫 OTP Band (Direct Sign Up)</span>
+                <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>Bina kisi OTP ke turant account ban jayega</span>
+              </div>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      {/* Save Button Row */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+        <button
+          type="button"
+          disabled={isSavingOtp}
+          onClick={handleSaveOtpSettings}
+          className="admin-btn admin-btn-primary"
+          style={{
+            background: 'linear-gradient(135deg, #4F46E5 0%, #7C3AED 100%)',
+            color: '#FFFFFF',
+            border: 'none',
+            borderRadius: 10,
+            padding: '11px 24px',
+            fontWeight: 600,
+            fontSize: 13.5,
+            cursor: isSavingOtp ? 'wait' : 'pointer',
+            boxShadow: '0 4px 14px rgba(79, 70, 229, 0.25)',
+          }}
+        >
+          {isSavingOtp ? 'Saving Settings...' : '✓ Save OTP Settings'}
+        </button>
+
+        {otpSaveMsg && (
+          <div style={{
+            fontSize: 13,
+            fontWeight: 600,
+            color: otpSaveMsg.type === 'success' ? '#16A34A' : '#DC2626',
+            background: otpSaveMsg.type === 'success' ? '#F0FDF4' : '#FEF2F2',
+            padding: '8px 14px',
+            borderRadius: 8,
+            border: `1px solid ${otpSaveMsg.type === 'success' ? '#BBF7D0' : '#FECACA'}`
+          }}>
+            {otpSaveMsg.text}
+          </div>
+        )}
+
+        <span style={{ fontSize: 11.5, color: '#64748B' }}>
+          ✓ Saved in PostgreSQL database (<code>site_settings</code>). Naya sign up usi setting se chalega.
         </span>
       </div>
     </div>
@@ -1459,16 +2174,8 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
       <aside className={`admin-sidebar ${isMobileSidebarOpen ? 'open' : ''}`}>
         <div className="admin-sidebar-header">
           <div className="admin-sidebar-brand">
-            {/* Exact Landing Page Logo Format */}
-            <div className="admin-brand-group" onClick={onBackToSite} style={{ cursor: 'pointer' }}>
-              <div className="admin-sidebar-logo-container">
-                <LucoLogo size={20} />
-              </div>
-              <div className="admin-sidebar-logo-text">
-                <span className="luco">Luco</span>
-                <span className="hire">Hire</span>
-              </div>
-            </div>
+            {/* Exact Unified LucoHire Brand Header */}
+            <LucoBrand size="md" onClick={onBackToSite} />
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span className="admin-sidebar-tag">
@@ -1674,6 +2381,23 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
 
           <button
             type="button"
+            className={`admin-nav-item ${activeTab === 'landing' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('landing');
+              setIsMobileSidebarOpen(false);
+            }}
+          >
+            <div className="admin-nav-left">
+              <span className="admin-nav-icon-badge" style={{ background: '#EEF2FF', color: '#4F46E5' }}>
+                <LayoutTemplate size={15} />
+              </span>
+              <span>Landing Page CMS</span>
+            </div>
+            <span className="admin-nav-count" style={{ background: '#EEF2FF', color: '#4F46E5', fontSize: 10, fontWeight: 700 }}>EDIT</span>
+          </button>
+
+          <button
+            type="button"
             className={`admin-nav-item ${activeTab === 'pages' ? 'active' : ''}`}
             onClick={() => {
               setActiveTab('pages');
@@ -1726,6 +2450,57 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
 
           <button
             type="button"
+            className={`admin-nav-item ${activeTab === 'portal_scraper_v2' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('portal_scraper_v2');
+              setIsMobileSidebarOpen(false);
+            }}
+          >
+            <div className="admin-nav-left">
+              <span className="admin-nav-icon-badge" style={{ background: '#EEF2FF', color: '#4F46E5' }}>
+                <Globe size={15} />
+              </span>
+              <span>2-Stage Portal Scraper</span>
+            </div>
+            <span className="admin-nav-count" style={{ background: '#EEF2FF', color: '#4F46E5', fontSize: 10, fontWeight: 700 }}>NEW</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-nav-item ${activeTab === 'seohealth' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('seohealth');
+              setIsMobileSidebarOpen(false);
+            }}
+          >
+            <div className="admin-nav-left">
+              <span className="admin-nav-icon-badge" style={{ background: '#EEF2FF', color: '#4A3AE0' }}>
+                <TrendingUp size={15} />
+              </span>
+              <span>SEO Health</span>
+            </div>
+            <span className="admin-nav-count" style={{ background: '#EEF2FF', color: '#4A3AE0', fontSize: 10, fontWeight: 700 }}>6 TABS</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-nav-item ${activeTab === 'growth_os' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('growth_os');
+              setIsMobileSidebarOpen(false);
+            }}
+          >
+            <div className="admin-nav-left">
+              <span className="admin-nav-icon-badge" style={{ background: '#ECFDF5', color: '#047857' }}>
+                <Sparkles size={15} />
+              </span>
+              <span>Growth OS</span>
+            </div>
+            <span className="admin-nav-count" style={{ background: '#ECFDF5', color: '#047857', fontSize: 10, fontWeight: 700 }}>SEO OS</span>
+          </button>
+
+          <button
+            type="button"
             className={`admin-nav-item ${activeTab === 'livestats' ? 'active' : ''}`}
             onClick={() => {
               setActiveTab('livestats');
@@ -1740,6 +2515,63 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
             </div>
             <span className="admin-nav-count" style={{ background: liveStatsMode === 'real' ? '#EAFBF1' : '#FEF3C7', color: liveStatsMode === 'real' ? '#16A34A' : '#D97706', fontSize: 10, fontWeight: 700 }}>
               {liveStatsMode.toUpperCase()}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-nav-item ${activeTab === 'otpsettings' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('otpsettings');
+              setIsMobileSidebarOpen(false);
+            }}
+          >
+            <div className="admin-nav-left">
+              <span className="admin-nav-icon-badge" style={{ background: '#EEF2FF', color: '#4F46E5' }}>
+                <ShieldCheck size={15} />
+              </span>
+              <span>Sign Up OTP Settings</span>
+            </div>
+            <span className="admin-nav-count" style={{ background: '#EEF2FF', color: '#4F46E5', fontSize: 10, fontWeight: 700 }}>
+              CONTROL
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-nav-item ${activeTab === 'prompts' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('prompts');
+              setIsMobileSidebarOpen(false);
+            }}
+          >
+            <div className="admin-nav-left">
+              <span className="admin-nav-icon-badge" style={{ background: '#EEF2FF', color: '#4F46E5' }}>
+                <Terminal size={15} />
+              </span>
+              <span>AI Prompts</span>
+            </div>
+            <span className="admin-nav-count" style={{ background: '#F5F3FF', color: '#6D28D9', fontSize: 10, fontWeight: 700 }}>
+              DB
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-nav-item ${activeTab === 'security' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('security');
+              setIsMobileSidebarOpen(false);
+            }}
+          >
+            <div className="admin-nav-left">
+              <span className="admin-nav-icon-badge" style={{ background: '#EEF2FF', color: '#4F46E5' }}>
+                <KeyRound size={15} />
+              </span>
+              <span>Admin Security &amp; ID</span>
+            </div>
+            <span className="admin-nav-count" style={{ background: '#FEF2F2', color: '#B91C1C', fontSize: 10, fontWeight: 700 }}>
+              AUTH
             </span>
           </button>
         </nav>
@@ -1777,7 +2609,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
               title="Filter Candidates"
             >
               <span className="admin-legend-dot candidate" />
-              <span>{candidateCount} Freelancers</span>
+              <span>{candidateCount} {freelancersEnabled ? 'Freelancers' : 'Candidates'}</span>
             </div>
             <div
               className="admin-status-stat-item"
@@ -1840,6 +2672,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
       {/* Main Content Area */}
       <main className="admin-main-area">
         {/* Top Header Bar */}
+        {activeTab !== 'scraper' && (
         <header className="admin-topbar">
           <div className="admin-topbar-left">
             <button
@@ -1868,6 +2701,20 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                 ? 'Contact Page'
                 : activeTab === 'livestats'
                 ? 'Live Bar Settings (Live Jobs & Live Visitors)'
+                : activeTab === 'otpsettings'
+                ? 'Sign Up OTP Control Settings (Candidate & Recruiter)'
+                : activeTab === 'prompts'
+                ? 'AI Prompts Table'
+                : activeTab === 'landing'
+                ? 'Landing Page CMS (Live Editable)'
+                : activeTab === 'security'
+                ? 'Admin Credentials & Security'
+                : activeTab === 'portal_scraper_v2'
+                ? '2-Stage Portal Scraper (Dedicated Server)'
+                : activeTab === 'seohealth'
+                ? 'SEO Health & Google Indexing'
+                : activeTab === 'growth_os'
+                ? 'Growth OS — Keywords & Programmatic Pages'
                 : 'All Registered Users'}
             </h1>
           </div>
@@ -1942,12 +2789,14 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
             </button>
           </div>
         </header>
+        )}
 
         {/* Body Content */}
-        <div className="admin-content-body">
+        <div className={`admin-content-body ${activeTab === 'scraper' || activeTab === 'portal_scraper_v2' || activeTab === 'seohealth' || activeTab === 'growth_os' ? 'admin-content-body-scraper' : ''}`}>
           {/* Key Metric Stats Cards */}
+          {activeTab !== 'scraper' && activeTab !== 'portal_scraper_v2' && activeTab !== 'seohealth' && activeTab !== 'growth_os' && (
           <div className="admin-stats-grid">
-            <div className="admin-stat-card">
+            <button type="button" className="admin-stat-card" style={{ cursor: 'pointer', textAlign: 'left', border: 'none' }} onClick={() => setActiveTab('all')}>
               <div className="admin-stat-icon-wrapper total">
                 <Users size={22} />
               </div>
@@ -1955,9 +2804,9 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                 <span className="admin-stat-label">Total Signups</span>
                 <span className="admin-stat-value">{totalUserCount}</span>
               </div>
-            </div>
+            </button>
 
-            <div className="admin-stat-card">
+            <button type="button" className="admin-stat-card" style={{ cursor: 'pointer', textAlign: 'left', border: 'none' }} onClick={() => setActiveTab('candidates')}>
               <div className="admin-stat-icon-wrapper candidates">
                 <UserCheck size={22} />
               </div>
@@ -1965,9 +2814,9 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                 <span className="admin-stat-label">Candidates</span>
                 <span className="admin-stat-value">{candidateCount}</span>
               </div>
-            </div>
+            </button>
 
-            <div className="admin-stat-card">
+            <button type="button" className="admin-stat-card" style={{ cursor: 'pointer', textAlign: 'left', border: 'none' }} onClick={() => setActiveTab('recruiters')}>
               <div className="admin-stat-icon-wrapper recruiters">
                 <Briefcase size={22} />
               </div>
@@ -1975,9 +2824,9 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                 <span className="admin-stat-label">Recruiters</span>
                 <span className="admin-stat-value">{recruiterCount}</span>
               </div>
-            </div>
+            </button>
 
-            <div className="admin-stat-card">
+            <button type="button" className="admin-stat-card" style={{ cursor: 'pointer', textAlign: 'left', border: 'none' }} onClick={() => setActiveTab('security')}>
               <div className="admin-stat-icon-wrapper admins">
                 <Shield size={22} />
               </div>
@@ -1985,8 +2834,9 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                 <span className="admin-stat-label">Admins</span>
                 <span className="admin-stat-value">{stats.totalAdmins || 1}</span>
               </div>
-            </div>
+            </button>
           </div>
+          )}
 
           {/* ========================================================
               VIEW 1: SYSTEM OVERVIEW (GRAPH + RECENT DATA + ACTIVITY)
@@ -1994,6 +2844,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
           {activeTab === 'dashboard' ? (
             <div className="admin-overview-container">
               {renderLiveStatsCard()}
+              {renderOtpSettingsCard()}
               {/* Analytics & Visual Graphs Row */}
               <div className="admin-analytics-grid">
                 {/* Visual Registration Trends Graph */}
@@ -2461,6 +3312,19 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
             <div className="admin-overview-container">
               {renderLiveStatsCard()}
             </div>
+          ) : activeTab === 'otpsettings' ? (
+            <div className="admin-overview-container">
+              {renderOtpSettingsCard()}
+            </div>
+          ) : activeTab === 'prompts' ? (
+            <AdminPromptsManager />
+          ) : activeTab === 'landing' ? (
+            <AdminLandingContentManager />
+          ) : activeTab === 'security' ? (
+            <AdminSecurityManager
+              adminUser={adminUser}
+              onAdminUpdated={(updated) => setAdminUser(updated)}
+            />
           ) : activeTab === 'pages' ? (
             <AdminPagesManager />
           ) : activeTab === 'contact' ? (
@@ -2567,27 +3431,69 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                             <span className="admin-plan-price-time">{p.price_unit}</span>
                           </div>
 
-                          {/* Quick Uses Controller on Card */}
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: '#F8FAFC', borderRadius: 8, margin: '10px 0', border: '1px solid #E2E8F0' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#334155' }}>🎯 Allowed Uses:</span>
-                              <span style={{ fontSize: 13.5, fontWeight: 800, color: '#4F46E5' }}>{p.total_uses ?? 5} attempts</span>
-                            </div>
-                            <div style={{ display: 'flex', gap: 4 }}>
-                              <button
-                                type="button"
-                                style={{ width: 26, height: 26, borderRadius: 5, border: '1px solid #CBD5E1', background: '#FFFFFF', cursor: 'pointer', fontWeight: 800, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#334155' }}
-                                onClick={(e) => { e.stopPropagation(); handleQuickAdjustUses(p, -1); }}
-                                title="Decrease uses by 1"
-                              >-</button>
-                              <button
-                                type="button"
-                                style={{ width: 26, height: 26, borderRadius: 5, border: '1px solid #CBD5E1', background: '#FFFFFF', cursor: 'pointer', fontWeight: 800, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#334155' }}
-                                onClick={(e) => { e.stopPropagation(); handleQuickAdjustUses(p, 1); }}
-                                title="Increase uses by 1"
-                              >+</button>
-                            </div>
+                          {/* Custom Plan / Job Boost / Country Prices Badges */}
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                            {p.is_custom && (
+                              <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#EDE9FE', color: '#5B21B6', border: '1px solid #C4B5FD' }}>
+                                Custom Plan Box
+                              </span>
+                            )}
+                            {p.is_boost_plan && (
+                              <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#FEF3C7', color: '#92400E', border: '1px solid #FDE68A' }}>
+                                Job Boost Plan
+                              </span>
+                            )}
+                            {p.country_prices && Object.keys(p.country_prices).length > 0 && (
+                              <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: '#ECFDF5', color: '#065F46', border: '1px solid #A7F3D0' }}>
+                                🌐 {Object.keys(p.country_prices).length} Country Prices
+                              </span>
+                            )}
                           </div>
+
+                          {/* Quick Uses / CV View Limit Controller on Card */}
+                          {p.category === 'recruiter' ? (
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: '#EEF2FF', borderRadius: 8, margin: '10px 0', border: '1px solid #C7D2FE' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span style={{ fontSize: 12.5, fontWeight: 700, color: '#312E81' }}>📄 CV View Quota:</span>
+                                <span style={{ fontSize: 13.5, fontWeight: 800, color: '#4338CA' }}>{p.cv_limit ?? 0} CVs</span>
+                              </div>
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                <button
+                                  type="button"
+                                  style={{ width: 28, height: 26, borderRadius: 5, border: '1px solid #C7D2FE', background: '#FFFFFF', cursor: 'pointer', fontWeight: 800, fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#312E81' }}
+                                  onClick={(e) => { e.stopPropagation(); handleQuickAdjustCvLimit(p, -10); }}
+                                  title="Decrease CV limit by 10"
+                                >-10</button>
+                                <button
+                                  type="button"
+                                  style={{ width: 28, height: 26, borderRadius: 5, border: '1px solid #C7D2FE', background: '#FFFFFF', cursor: 'pointer', fontWeight: 800, fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#312E81' }}
+                                  onClick={(e) => { e.stopPropagation(); handleQuickAdjustCvLimit(p, 10); }}
+                                  title="Increase CV limit by 10"
+                                >+10</button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: '#F8FAFC', borderRadius: 8, margin: '10px 0', border: '1px solid #E2E8F0' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span style={{ fontSize: 12.5, fontWeight: 700, color: '#334155' }}>🎯 Allowed Uses:</span>
+                                <span style={{ fontSize: 13.5, fontWeight: 800, color: '#4F46E5' }}>{p.total_uses ?? 5} attempts</span>
+                              </div>
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                <button
+                                  type="button"
+                                  style={{ width: 26, height: 26, borderRadius: 5, border: '1px solid #CBD5E1', background: '#FFFFFF', cursor: 'pointer', fontWeight: 800, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#334155' }}
+                                  onClick={(e) => { e.stopPropagation(); handleQuickAdjustUses(p, -1); }}
+                                  title="Decrease uses by 1"
+                                >-</button>
+                                <button
+                                  type="button"
+                                  style={{ width: 26, height: 26, borderRadius: 5, border: '1px solid #CBD5E1', background: '#FFFFFF', cursor: 'pointer', fontWeight: 800, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#334155' }}
+                                  onClick={(e) => { e.stopPropagation(); handleQuickAdjustUses(p, 1); }}
+                                  title="Increase uses by 1"
+                                >+</button>
+                              </div>
+                            </div>
+                          )}
 
                           {p.description && (
                             <div className="admin-plan-desc">{p.description}</div>
@@ -3110,16 +4016,31 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                VIEW: SUBSCRIPTIONS & PAYMENT TRANSACTIONS (RAZORPAY)
                ======================================================== */
             <div className="admin-plans-container" style={{ padding: '0 2px' }}>
-              {/* Summary Stats Cards */}
-              <div className="admin-stats-grid" style={{ marginBottom: 16 }}>
+              {razorpayKeyStatus && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 12, padding: '10px 14px', borderRadius: 12, border: `1px solid ${razorpayKeyStatus.mode === 'LIVE' ? '#86EFAC' : '#FCA5A5'}`, background: razorpayKeyStatus.mode === 'LIVE' ? '#F0FDF4' : '#FEF2F2', fontSize: 12.5 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, color: razorpayKeyStatus.mode === 'LIVE' ? '#166534' : '#991B1B' }}>
+                    <span style={{ padding: '2px 8px', borderRadius: 999, background: razorpayKeyStatus.mode === 'LIVE' ? '#16A34A' : '#DC2626', color: '#FFFFFF', fontSize: 11, fontWeight: 800 }}>
+                      RAZORPAY {razorpayKeyStatus.mode} KEY
+                    </span>
+                    <span>Active Key: <code>{razorpayKeyStatus.keyMasked}</code></span>
+                  </div>
+                  <span style={{ color: '#475569', fontWeight: 600 }}>
+                    {razorpayKeyStatus.mode === 'LIVE'
+                      ? 'LIVE production gateway active (Test payments ≤ ₹1 are excluded from live revenue)'
+                      : 'TEST key active — excluded from live revenue'}
+                  </span>
+                </div>
+              )}
+              {/* Summary Stats Cards (reflect active filters) */}
+              <div className="admin-stats-grid" style={{ marginBottom: 12 }}>
                 <div className="admin-stat-card">
                   <div className="admin-stat-icon-wrapper candidates" style={{ background: '#EAFBF1', color: '#16A34A' }}>
                     <TrendingUp size={22} />
                   </div>
                   <div className="admin-stat-info">
-                    <span className="admin-stat-label">Total Revenue (INR)</span>
+                    <span className="admin-stat-label">Filtered Revenue (INR)</span>
                     <span className="admin-stat-value" style={{ color: '#16A34A' }}>
-                      ₹{(subscriptions.filter(s => s.status === 'captured').reduce((acc, s) => acc + (s.amount || 0), 0) / 100).toLocaleString('en-IN')}
+                      ₹{(filteredSubscriptions.filter(s => s.status === 'captured').reduce((acc, s) => acc + (s.amount || 0), 0) / 100).toLocaleString('en-IN')}
                     </span>
                   </div>
                 </div>
@@ -3131,7 +4052,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                   <div className="admin-stat-info">
                     <span className="admin-stat-label">Paid Subscriptions</span>
                     <span className="admin-stat-value">
-                      {subscriptions.filter(s => s.status === 'captured').length}
+                      {filteredSubscriptions.filter(s => s.status === 'captured').length}
                     </span>
                   </div>
                 </div>
@@ -3143,7 +4064,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                   <div className="admin-stat-info">
                     <span className="admin-stat-label">Pending / Incomplete</span>
                     <span className="admin-stat-value">
-                      {subscriptions.filter(s => s.status === 'created').length}
+                      {filteredSubscriptions.filter(s => s.status === 'created').length}
                     </span>
                   </div>
                 </div>
@@ -3153,24 +4074,41 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                     <CreditCard size={22} />
                   </div>
                   <div className="admin-stat-info">
-                    <span className="admin-stat-label">Total Orders Created</span>
+                    <span className="admin-stat-label">Matched Orders</span>
                     <span className="admin-stat-value">
-                      {subscriptions.length}
+                      {filteredSubscriptions.length}
                     </span>
                   </div>
                 </div>
               </div>
 
+              {/* Day / Week / Month Quick Breakdown Strip */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14, padding: '10px 14px', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 12, fontSize: 12.5 }}>
+                <span style={{ fontWeight: 700, color: '#334155' }}>Paid Sales Breakdown:</span>
+                <button type="button" onClick={() => { setSubPeriod('today'); setSubPage(1); }} style={{ padding: '4px 10px', borderRadius: 999, border: subPeriod === 'today' ? '1.5px solid #4F46E5' : '1px solid #CBD5E1', background: subPeriod === 'today' ? '#EEF2FF' : '#fff', color: '#1E293B', fontWeight: 600, cursor: 'pointer' }}>
+                  Today (Day): <b>{subMeta.todayPaid}</b>
+                </button>
+                <button type="button" onClick={() => { setSubPeriod('week'); setSubPage(1); }} style={{ padding: '4px 10px', borderRadius: 999, border: subPeriod === 'week' ? '1.5px solid #4F46E5' : '1px solid #CBD5E1', background: subPeriod === 'week' ? '#EEF2FF' : '#fff', color: '#1E293B', fontWeight: 600, cursor: 'pointer' }}>
+                  This Week (7d): <b>{subMeta.weekPaid}</b>
+                </button>
+                <button type="button" onClick={() => { setSubPeriod('month'); setSubPage(1); }} style={{ padding: '4px 10px', borderRadius: 999, border: subPeriod === 'month' ? '1.5px solid #4F46E5' : '1px solid #CBD5E1', background: subPeriod === 'month' ? '#EEF2FF' : '#fff', color: '#1E293B', fontWeight: 600, cursor: 'pointer' }}>
+                  This Month (30d): <b>{subMeta.monthPaid}</b>
+                </button>
+                <button type="button" onClick={() => { setSubPeriod('all'); setSubDateFrom(''); setSubDateTo(''); setSubPage(1); }} style={{ padding: '4px 10px', borderRadius: 999, border: subPeriod === 'all' ? '1.5px solid #4F46E5' : '1px solid #CBD5E1', background: subPeriod === 'all' ? '#EEF2FF' : '#fff', color: '#1E293B', fontWeight: 600, cursor: 'pointer' }}>
+                  All Time: <b>{subscriptions.filter(s => s.status === 'captured').length}</b>
+                </button>
+              </div>
+
               {/* Transactions Table Container */}
               <div className="admin-table-container">
                 {/* Toolbar */}
-                <div className="admin-table-toolbar">
+                <div className="admin-table-toolbar" style={{ flexWrap: 'wrap', gap: 10 }}>
                   <div className="admin-search-box">
                     <Search size={14} className="admin-search-icon" />
                     <input
                       type="text"
                       className="admin-search-input"
-                      placeholder="Search by name, email, phone, pay_id, order_id, plan..."
+                      placeholder="Search by name, email, phone, field, location, pay_id..."
                       value={subSearch}
                       onChange={(e) => {
                         setSubSearch(e.target.value);
@@ -3227,14 +4165,16 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                     className="admin-add-plan-btn"
                     style={{ background: '#FFFFFF', color: '#1C1733', border: '1px solid #ECEAF9', boxShadow: 'none' }}
                     onClick={() => {
-                      if (subscriptions.length === 0) return;
-                      const headers = ['ID', 'Customer Name', 'Email', 'Mobile', 'Role', 'Plan Name', 'Amount (INR)', 'Status', 'Razorpay Payment ID', 'Razorpay Order ID', 'Receipt', 'Date'];
-                      const rows = subscriptions.map(s => [
+                      if (filteredSubscriptions.length === 0) return;
+                      const headers = ['ID', 'Customer Name', 'Email', 'Mobile', 'Role', 'Field', 'Location', 'Plan Name', 'Amount (INR)', 'Status', 'Razorpay Payment ID', 'Razorpay Order ID', 'Receipt', 'Date'];
+                      const rows = filteredSubscriptions.map(s => [
                         s.id,
                         `"${(s.user_name || '').replace(/"/g, '""')}"`,
                         s.user_email || '',
                         s.user_mobile || '',
                         s.user_role || '',
+                        `"${(s.user_field || '').replace(/"/g, '""')}"`,
+                        `"${[s.user_city, s.user_state].filter(Boolean).join(', ').replace(/"/g, '""')}"`,
                         `"${(s.plan_name || '').replace(/"/g, '""')}"`,
                         (s.amount / 100).toFixed(2),
                         s.status,
@@ -3251,30 +4191,89 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                       link.click();
                       document.body.removeChild(link);
                     }}
-                    title="Export subscriptions list to CSV"
+                    title="Export filtered subscriptions list to CSV"
                   >
                     <Download size={14} />
-                    <span>Export CSV</span>
+                    <span>Export CSV ({filteredSubscriptions.length})</span>
                   </button>
+                </div>
+
+                {/* Dynamic Field, Location, Role & Date Range Filters */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: '10px 16px', background: '#FAF9FE', borderBottom: '1px solid #ECEAF9', alignItems: 'center' }}>
+                  <select
+                    value={subRoleFilter}
+                    onChange={(e) => { setSubRoleFilter(e.target.value); setSubPage(1); }}
+                    style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12.5, background: '#fff' }}
+                  >
+                    <option value="all">All Roles</option>
+                    <option value="candidate">Candidates</option>
+                    <option value="recruiter">Recruiters</option>
+                    <option value="user">Guest / Other</option>
+                  </select>
+
+                  <select
+                    value={subFieldFilter}
+                    onChange={(e) => { setSubFieldFilter(e.target.value); setSubPage(1); }}
+                    style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12.5, background: '#fff', maxWidth: 200 }}
+                  >
+                    <option value="all">All Fields / Plans</option>
+                    {subMeta.fields.map((f) => (
+                      <option key={f} value={f}>{f}</option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={subLocationFilter}
+                    onChange={(e) => { setSubLocationFilter(e.target.value); setSubPage(1); }}
+                    style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12.5, background: '#fff', maxWidth: 200 }}
+                  >
+                    <option value="all">All Locations</option>
+                    {subMeta.locations.map((loc) => (
+                      <option key={loc} value={loc}>{loc}</option>
+                    ))}
+                  </select>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#475569' }}>
+                    <span>From:</span>
+                    <input
+                      type="date"
+                      value={subDateFrom}
+                      onChange={(e) => { setSubDateFrom(e.target.value); setSubPeriod('custom'); setSubPage(1); }}
+                      style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12, background: '#fff' }}
+                    />
+                    <span>To:</span>
+                    <input
+                      type="date"
+                      value={subDateTo}
+                      onChange={(e) => { setSubDateTo(e.target.value); setSubPeriod('custom'); setSubPage(1); }}
+                      style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12, background: '#fff' }}
+                    />
+                  </div>
+
+                  {(subFilter !== 'all' || subPeriod !== 'all' || subRoleFilter !== 'all' || subFieldFilter !== 'all' || subLocationFilter !== 'all' || subSearch) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubFilter('all');
+                        setSubPeriod('all');
+                        setSubDateFrom('');
+                        setSubDateTo('');
+                        setSubRoleFilter('all');
+                        setSubFieldFilter('all');
+                        setSubLocationFilter('all');
+                        setSubSearch('');
+                        setSubPage(1);
+                      }}
+                      style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #FCA5A5', background: '#FEF2F2', color: '#DC2626', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                    >
+                      Reset Filters
+                    </button>
+                  )}
                 </div>
 
                 {/* Subscriptions Table */}
                 {(() => {
-                  let filtered = subscriptions;
-                  if (subFilter !== 'all') {
-                    filtered = filtered.filter(s => s.status === subFilter);
-                  }
-                  if (subSearch.trim()) {
-                    const q = subSearch.toLowerCase().trim();
-                    filtered = filtered.filter(s =>
-                      (s.user_name && s.user_name.toLowerCase().includes(q)) ||
-                      (s.user_email && s.user_email.toLowerCase().includes(q)) ||
-                      (s.user_mobile && s.user_mobile.includes(q)) ||
-                      (s.plan_name && s.plan_name.toLowerCase().includes(q)) ||
-                      (s.razorpay_payment_id && s.razorpay_payment_id.toLowerCase().includes(q)) ||
-                      (s.razorpay_order_id && s.razorpay_order_id.toLowerCase().includes(q))
-                    );
-                  }
+                  const filtered = filteredSubscriptions;
 
                   if (filtered.length === 0) {
                     return (
@@ -3283,7 +4282,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                           <CreditCard size={26} />
                         </div>
                         <h3>No Subscriptions or Transactions Found</h3>
-                        <p>{subSearch ? 'No payments match your search criteria.' : 'When users purchase plans via Razorpay, their orders and payment receipts will appear here in real-time.'}</p>
+                        <p>{subSearch || subPeriod !== 'all' || subRoleFilter !== 'all' || subFieldFilter !== 'all' || subLocationFilter !== 'all' ? 'No payments match your active filter criteria.' : 'When users purchase plans via Razorpay, their orders and payment receipts will appear here in real-time.'}</p>
                       </div>
                     );
                   }
@@ -3697,8 +4696,29 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
             /* ========================================================
                VIEW: UNIVERSAL JOB SCRAPING ENGINE V2
                ======================================================== */
-            <div className="admin-plans-container" style={{ padding: '0 4px' }}>
-              <AdminScraperView />
+            <div className="admin-plans-container" style={{ padding: 0 }}>
+              <AdminScraperView
+                onToggleMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
+                isMobileSidebarOpen={isMobileSidebarOpen}
+              />
+            </div>
+          ) : activeTab === 'portal_scraper_v2' ? (
+            <div className="admin-plans-container" style={{ padding: 0 }}>
+              <AdminPortalScraperV2View onOpenJobScraperV2={() => setActiveTab('scraper')} />
+            </div>
+          ) : activeTab === 'seohealth' ? (
+            /* ========================================================
+               VIEW: SEO HEALTH & GOOGLE INDEXING (6 TABS)
+               ======================================================== */
+            <div className="admin-plans-container" style={{ padding: '4px 0', width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box', overflowX: 'hidden' }}>
+              <AdminSeoHealthView />
+            </div>
+          ) : activeTab === 'growth_os' ? (
+            /* ========================================================
+               VIEW: GROWTH OS - KEYWORD DISCOVERY (PHASE 2)
+               ======================================================== */
+            <div className="admin-plans-container" style={{ padding: '4px 0', width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box', overflowX: 'hidden' }}>
+              <AdminGrowthOsView />
             </div>
           ) : (
             /* ========================================================
@@ -3747,6 +4767,72 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                 </div>
               </div>
 
+              {/* Dynamic Filters Bar */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: '10px 18px 14px', borderBottom: '1px solid #E2E8F0', background: '#F8FAFC', alignItems: 'center' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700, color: '#475569' }}>
+                  <Filter size={13} /> Filters:
+                </span>
+                <select
+                  value={userPlanFilter}
+                  onChange={(e) => setUserPlanFilter(e.target.value as any)}
+                  style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12.5, fontWeight: 600, background: '#FFFFFF' }}
+                >
+                  <option value="all">Plan: All Users</option>
+                  <option value="paid">Paid Subscribers</option>
+                  <option value="free">Free Users</option>
+                </select>
+                <select
+                  value={userVerifyFilter}
+                  onChange={(e) => setUserVerifyFilter(e.target.value as any)}
+                  style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12.5, fontWeight: 600, background: '#FFFFFF' }}
+                >
+                  <option value="all">Doc Status: All</option>
+                  <option value="verified">Verified</option>
+                  <option value="pending">Pending Verification</option>
+                  <option value="flagged">Objectionable / Flagged</option>
+                </select>
+                <select
+                  value={userLocationFilter}
+                  onChange={(e) => setUserLocationFilter(e.target.value)}
+                  style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12.5, fontWeight: 600, background: '#FFFFFF', maxWidth: 190 }}
+                >
+                  <option value="all">Location: All</option>
+                  {userLocations.map((loc) => (
+                    <option key={loc} value={loc}>{loc}</option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  value={userDateFrom}
+                  onChange={(e) => setUserDateFrom(e.target.value)}
+                  title="Registered From"
+                  style={{ padding: '5px 8px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12, background: '#FFFFFF' }}
+                />
+                <input
+                  type="date"
+                  value={userDateTo}
+                  onChange={(e) => setUserDateTo(e.target.value)}
+                  title="Registered To"
+                  style={{ padding: '5px 8px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12, background: '#FFFFFF' }}
+                />
+                {(userPlanFilter !== 'all' || userVerifyFilter !== 'all' || userLocationFilter !== 'all' || userDateFrom || userDateTo || searchQuery) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserPlanFilter('all');
+                      setUserVerifyFilter('all');
+                      setUserLocationFilter('all');
+                      setUserDateFrom('');
+                      setUserDateTo('');
+                      setSearchQuery('');
+                    }}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 10px', borderRadius: 8, border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: 12, fontWeight: 700, color: '#4F46E5', cursor: 'pointer' }}
+                  >
+                    <RotateCcw size={12} /> Reset
+                  </button>
+                )}
+              </div>
+
               {/* Table */}
               <div className="admin-table-responsive">
                 {paginatedUsers.length === 0 ? (
@@ -3770,13 +4856,15 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                         <th>Contact / Mobile</th>
                         <th>Profession / Company</th>
                         <th>Location</th>
+                        <th>Verification</th>
                         <th>Registered On</th>
-                        <th style={{ textAlign: 'center' }}>Delete</th>
+                        <th style={{ textAlign: 'center' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
                       {paginatedUsers.map((user) => {
                         const isCandidate = user.role === 'candidate';
+                        const vStatus = user.verification_status || 'pending';
                         return (
                           <tr key={`${user.role}-${user.id}`}>
                             {/* User Name & Email */}
@@ -3815,7 +4903,7 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                             {/* Profession / Headline or Company */}
                             <td>
                               <div style={{ fontWeight: 600, color: 'var(--ink, #1C1733)' }}>
-                                {user.company || user.title || (isCandidate ? 'Freelancer' : 'Employer')}
+                                {user.company || user.title || (isCandidate ? (freelancersEnabled ? 'Freelancer' : 'Candidate') : 'Employer')}
                               </div>
                               {user.company && user.title && (
                                 <div style={{ fontSize: 12, color: 'var(--ink-soft, #75708F)' }}>{user.title}</div>
@@ -3841,6 +4929,25 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                               )}
                             </td>
 
+                            {/* Verification Status */}
+                            <td>
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  padding: '3px 9px',
+                                  borderRadius: 99,
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  background: vStatus === 'verified' ? '#ECFDF5' : vStatus === 'flagged' ? '#FEF2F2' : '#F1F5F9',
+                                  color: vStatus === 'verified' ? '#047857' : vStatus === 'flagged' ? '#B91C1C' : '#475569',
+                                }}
+                              >
+                                {vStatus === 'verified' ? 'Verified' : vStatus === 'flagged' ? 'Flagged' : 'Pending'}
+                              </span>
+                            </td>
+
                             {/* Created Date */}
                             <td>
                               <span className="admin-date-badge">
@@ -3849,16 +4956,38 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                               </span>
                             </td>
 
-                            {/* Delete Action Button */}
+                            {/* Actions: View Profile & Delete */}
                             <td style={{ textAlign: 'center' }}>
-                              <button
-                                type="button"
-                                className="admin-delete-btn"
-                                title={`Delete ${user.name || 'User'}`}
-                                onClick={() => setUserToDelete(user)}
-                              >
-                                <Trash2 size={15} />
-                              </button>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedUserProfile({ id: user.id, role: user.role, name: user.name, email: user.email })}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '5px 10px',
+                                    borderRadius: 7,
+                                    border: '1px solid #C7D2FE',
+                                    background: '#EEF2FF',
+                                    color: '#4338CA',
+                                    fontSize: 12,
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                  }}
+                                  title={`View full profile, activity, docs & message ${user.name || 'User'}`}
+                                >
+                                  <Eye size={13} /> View Profile
+                                </button>
+                                <button
+                                  type="button"
+                                  className="admin-delete-btn"
+                                  title={`Delete ${user.name || 'User'}`}
+                                  onClick={() => setUserToDelete(user)}
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -4025,30 +5154,44 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
 
               <div className="admin-form-row-2col">
                 <div className="admin-field-group">
-                  <label className="admin-field-label">🎯 Number of Uses / Attempts *</label>
+                  <label className="admin-field-label">🎯 Number of Uses / Attempts</label>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <button
                       type="button"
                       style={{ width: 34, height: 38, borderRadius: 6, border: '1px solid #CBD5E1', background: '#F1F5F9', cursor: 'pointer', fontWeight: 800, fontSize: 16 }}
-                      onClick={() => setPlanForm({ ...planForm, total_uses: Math.max(1, (Number(planForm.total_uses) || 5) - 1) })}
+                      onClick={() => setPlanForm({ ...planForm, total_uses: Math.max(0, (Number(planForm.total_uses) || 0) - 1) })}
                     >-</button>
                     <input
                       type="number"
-                      min={1}
+                      min={0}
                       className="admin-field-input"
                       style={{ width: 90, textAlign: 'center', fontWeight: 700, fontSize: 15 }}
                       value={planForm.total_uses}
-                      onChange={(e) => setPlanForm({ ...planForm, total_uses: Math.max(1, parseInt(e.target.value) || 1) })}
-                      required
+                      onChange={(e) => setPlanForm({ ...planForm, total_uses: Math.max(0, parseInt(e.target.value) || 0) })}
                     />
                     <button
                       type="button"
                       style={{ width: 34, height: 38, borderRadius: 6, border: '1px solid #CBD5E1', background: '#F1F5F9', cursor: 'pointer', fontWeight: 800, fontSize: 16 }}
-                      onClick={() => setPlanForm({ ...planForm, total_uses: (Number(planForm.total_uses) || 5) + 1 })}
+                      onClick={() => setPlanForm({ ...planForm, total_uses: (Number(planForm.total_uses) || 0) + 1 })}
                     >+</button>
-                    <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>Candidate scans included</span>
+                    <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>Candidate scans</span>
                   </div>
                 </div>
+
+                <div className="admin-field-group">
+                  <label className="admin-field-label">📄 Recruiter CV View Limit (Quota)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    className="admin-field-input"
+                    placeholder="e.g. 50, 200, 1000"
+                    value={planForm.cv_limit}
+                    onChange={(e) => setPlanForm({ ...planForm, cv_limit: Math.max(0, parseInt(e.target.value) || 0) })}
+                  />
+                </div>
+              </div>
+
+              <div className="admin-form-row-2col">
                 <div className="admin-field-group">
                   <label className="admin-field-label">Badge Tag (Optional)</label>
                   <input
@@ -4069,6 +5212,41 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                     value={planForm.cta_text}
                     onChange={(e) => setPlanForm({ ...planForm, cta_text: e.target.value })}
                   />
+                </div>
+              </div>
+
+              <div className="admin-field-group" style={{ background: '#F8FAFC', border: '1px solid #CBD5E1', borderRadius: 10, padding: 12 }}>
+                <label className="admin-field-label" style={{ marginBottom: 8 }}>🌐 Country-Wise Dynamic Prices (Override Default INR)</label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
+                  {SUPPORTED_COUNTRIES.filter((c) => c.code !== 'IN').map((c) => {
+                    const currentVal = planForm.country_prices?.[c.code]?.amount;
+                    return (
+                      <div key={c.code} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        <span style={{ fontSize: 11, fontWeight: 700, color: '#334155' }}>{c.flag} {c.name} ({c.currency})</span>
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder={`Auto (${c.symbol})`}
+                          className="admin-field-input"
+                          style={{ padding: '6px 8px', fontSize: 12.5 }}
+                          value={currentVal === undefined ? '' : currentVal}
+                          onChange={(e) => {
+                            const nextMap = { ...(planForm.country_prices || {}) };
+                            if (e.target.value === '') {
+                              delete nextMap[c.code];
+                            } else {
+                              nextMap[c.code] = {
+                                amount: Math.max(0, Number(e.target.value) || 0),
+                                currency: c.currency,
+                                symbol: c.symbol,
+                              };
+                            }
+                            setPlanForm({ ...planForm, country_prices: nextMap });
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -4124,6 +5302,28 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
                     onChange={(e) => setPlanForm({ ...planForm, is_active: e.target.checked })}
                   />
                   <span>Active &amp; Published on Website</span>
+                </label>
+              </div>
+
+              <div className="admin-form-row-2col" style={{ alignItems: 'center', marginTop: 6 }}>
+                <label className="admin-plan-toggle-row">
+                  <input
+                    type="checkbox"
+                    className="admin-plan-toggle-checkbox"
+                    checked={planForm.is_custom}
+                    onChange={(e) => setPlanForm({ ...planForm, is_custom: e.target.checked })}
+                  />
+                  <span>Custom Plan Box (4th Recruiter Card)</span>
+                </label>
+
+                <label className="admin-plan-toggle-row">
+                  <input
+                    type="checkbox"
+                    className="admin-plan-toggle-checkbox"
+                    checked={planForm.is_boost_plan}
+                    onChange={(e) => setPlanForm({ ...planForm, is_boost_plan: e.target.checked })}
+                  />
+                  <span>Job Boost Subscription Plan</span>
                 </label>
               </div>
 
@@ -4751,6 +5951,23 @@ export default function AdminPortal({ onBackToSite }: AdminPortalProps) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Full User Profile, Activity, Verification & Messaging Modal */}
+      {selectedUserProfile && (
+        <AdminUserProfileModal
+          targetUser={selectedUserProfile}
+          onClose={() => setSelectedUserProfile(null)}
+          onUserUpdated={(updated) => {
+            setUsers((prev) =>
+              prev.map((u) =>
+                u.id === updated.id && u.role === updated.role
+                  ? { ...u, verification_status: updated.verification_status, doc_verifications: updated.doc_verifications }
+                  : u
+              )
+            );
+          }}
+        />
       )}
 
       {/* Toast Notification */}

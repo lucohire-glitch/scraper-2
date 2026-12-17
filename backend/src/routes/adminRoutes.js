@@ -10,6 +10,16 @@ import {
   getSiteSettings,
   updateSiteSettings,
   getAllSubscriptions,
+  getOtpSettings,
+  updateOtpSettings,
+  getLandingContent,
+  updateLandingContent,
+  updateAdminCredentials,
+  requestAdminForgotPasswordOtp,
+  verifyAndResetAdminPassword,
+  getUserFullProfile,
+  verifyUserDocument,
+  sendUserMessage,
 } from '../controllers/adminController.js';
 import {
   getAllPlans,
@@ -39,19 +49,35 @@ import {
   markContactMessage,
   deleteContactMessage,
 } from '../controllers/contactController.js';
+import {
+  listPrompts,
+  getPromptHistory,
+  updatePrompt,
+  togglePromptVersion,
+} from '../controllers/promptController.js';
 
 const router = Router();
 
-// Public routes for initial setup and login
+// Public routes for initial setup, login and Admin forgot-password (OTP to lucohire@gmail.com)
 router.get('/status', asyncHandler(getSetupStatus));
 router.post('/register', asyncHandler(registerAdmin));
 router.post('/login', asyncHandler(loginAdmin));
+router.post('/forgot-password/request', asyncHandler(requestAdminForgotPasswordOtp));
+router.post('/forgot-password/verify-reset', asyncHandler(verifyAndResetAdminPassword));
 
 // Protected admin routes
 router.get('/me', requireAdmin, asyncHandler(getAdminProfile));
+router.put('/credentials', requireAdmin, asyncHandler(updateAdminCredentials));
 router.get('/stats', requireAdmin, asyncHandler(getStats));
 router.get('/users', requireAdmin, asyncHandler(getAllUsers));
+router.get('/users/:role/:id/profile', requireAdmin, asyncHandler(getUserFullProfile));
+router.patch('/users/:role/:id/verify-document', requireAdmin, asyncHandler(verifyUserDocument));
+router.post('/users/:role/:id/message', requireAdmin, asyncHandler(sendUserMessage));
 router.delete('/users/:role/:id', requireAdmin, asyncHandler(deleteUser));
+
+// Landing Page Editable CMS Content
+router.get('/landing-content', asyncHandler(getLandingContent));
+router.put('/landing-content', requireAdmin, asyncHandler(updateLandingContent));
 
 // Admin Plan Management (Add, Edit, Delete, View)
 router.get('/plans', requireAdmin, asyncHandler(getAllPlans));
@@ -75,6 +101,10 @@ router.delete('/skills/:id', requireAdmin, asyncHandler(deleteSkill));
 router.get('/settings', asyncHandler(getSiteSettings));
 router.put('/settings', requireAdmin, asyncHandler(updateSiteSettings));
 
+// Sign Up OTP Control Settings (Candidate & Recruiter)
+router.get('/otp-settings', asyncHandler(getOtpSettings));
+router.put('/otp-settings', requireAdmin, asyncHandler(updateOtpSettings));
+
 // Footer / service pages content (About, Privacy, Terms, ...)
 router.get('/pages', requireAdmin, asyncHandler(listPages));
 router.put('/pages/:slug', requireAdmin, asyncHandler(savePage));
@@ -90,6 +120,12 @@ router.delete('/contact/messages/:id', requireAdmin, asyncHandler(deleteContactM
 
 // Subscriptions & Payment Transactions
 router.get('/subscriptions', requireAdmin, asyncHandler(getAllSubscriptions));
+
+// AI Prompts Table Management & Version History
+router.get('/prompts', requireAdmin, asyncHandler(listPrompts));
+router.get('/prompts/:featureName/history', requireAdmin, asyncHandler(getPromptHistory));
+router.put('/prompts/:featureName', requireAdmin, asyncHandler(updatePrompt));
+router.patch('/prompts/version/:id/status', requireAdmin, asyncHandler(togglePromptVersion));
 
 export default router;
 

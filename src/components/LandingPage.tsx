@@ -1,4 +1,4 @@
-import { FREELANCERS_DATA, FreelancerItem } from './FreelancersView';
+import type { FreelancerItem } from '../data/freelancersData';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   getPublicPlans,
@@ -8,11 +8,12 @@ import {
   getSiteSettings,
   fetchPublicCandidates,
   fetchJobSuggestions,
-  JobSuggestionItem
-} from '../api';
-import { JobItem, DEFAULT_JOBS } from './ResumeCheckView';
-import { formatJobDescriptionHtml } from '../utils/richText';
-import './ResumeCheckView.css';
+  JobSuggestionItem,
+  getLandingContent
+} from '../publicApi';
+import { DEFAULT_LANDING_CONTENT, LandingPageContent, mergeLandingContent } from '../utils/landingContent';
+import { SUPPORTED_COUNTRIES, resolvePlanPrice } from '../utils/countryPricing';
+import type { JobItem } from '../data/defaultJobs';
 import './LandingPage.css';
 
 interface LandingPageProps {
@@ -38,10 +39,11 @@ export default function LandingPage({
 }: LandingPageProps) {
   const [localFreelancersEnabled, setLocalFreelancersEnabled] = useState<boolean>(() => {
     const cached = typeof window !== 'undefined' ? localStorage.getItem('luco_freelancers_enabled') : null;
-    return cached !== null ? cached === 'true' : true;
+    return cached !== null ? cached === 'true' : false;
   });
 
   const freelancersEnabled = propFreelancersEnabled !== undefined ? propFreelancersEnabled : localFreelancersEnabled;
+  const [staticFreelancers, setStaticFreelancers] = useState<FreelancerItem[]>([]);
   const [jobSearchText, setJobSearchText] = useState('');
   const [heroSuggestions, setHeroSuggestions] = useState<JobSuggestionItem[]>([]);
   const [heroSelectedSuggestionIdx, setHeroSelectedSuggestionIdx] = useState<number>(-1);
@@ -68,6 +70,9 @@ export default function LandingPage({
     }
   }, [targetPricingTab]);
   const [dbPlans, setDbPlans] = useState<PlanItem[]>([]);
+  const [pricingCountry, setPricingCountry] = useState<string>('IN');
+  const [landingContent, setLandingContent] = useState<LandingPageContent>(DEFAULT_LANDING_CONTENT);
+  const [isCustomLanding, setIsCustomLanding] = useState<boolean>(false);
   const [activeFrlFilter, setActiveFrlFilter] = useState('all');
   const [likedIds, setLikedIds] = useState<Set<number>>(new Set());
   const [selectedProfile, setSelectedProfile] = useState<any | null>(null);
@@ -80,6 +85,7 @@ export default function LandingPage({
   const [searchedJobsList, setSearchedJobsList] = useState<JobItem[]>([]);
   const [searchedTotalCount, setSearchedTotalCount] = useState<number>(0);
   const [expandedDescs, setExpandedDescs] = useState<Record<string, boolean>>({});
+  const [jobDescHtmlMap, setJobDescHtmlMap] = useState<Record<string, string>>({});
   const [appliedJobIds, setAppliedJobIds] = useState<Record<string, boolean>>({});
 
   const candidateSkills: string[] = useMemo(() => {
@@ -189,8 +195,16 @@ export default function LandingPage({
     }
   };
 
-  const toggleExpandDesc = (id: string) => {
-    setExpandedDescs((prev) => ({ ...prev, [id]: !prev[id] }));
+  const toggleExpandDesc = (id: string, rawDescription?: string) => {
+    const nextOpen = !expandedDescs[id];
+    setExpandedDescs((prev) => ({ ...prev, [id]: nextOpen }));
+    if (nextOpen && !jobDescHtmlMap[id] && rawDescription) {
+      import('../utils/richText')
+        .then(({ formatJobDescriptionHtml }) => {
+          setJobDescHtmlMap((prev) => ({ ...prev, [id]: formatJobDescriptionHtml(rawDescription) }));
+        })
+        .catch(() => { });
+    }
   };
 
   const handleHeroSearch = async (queryText?: string) => {
@@ -370,7 +384,7 @@ export default function LandingPage({
           setHeroSuggestions([]);
           setIsHeroSuggestionsOpen(false);
         }
-      }).catch(() => {});
+      }).catch(() => { });
     }, 180);
 
     return () => {
@@ -469,7 +483,7 @@ export default function LandingPage({
     };
   });
 
-  const sourceData = realCandidates.length > 0 ? [...mappedReal, ...FREELANCERS_DATA] : FREELANCERS_DATA;
+  const sourceData = realCandidates.length > 0 ? [...mappedReal, ...staticFreelancers] : staticFreelancers;
 
   const displayedFreelancers = sourceData.filter((f) => {
     if (activeFrlFilter === 'all') return true;
@@ -477,7 +491,8 @@ export default function LandingPage({
   });
 
   useEffect(() => {
-    // Sync site settings (Freelancer toggle) immediately on mount
+    if (propFreelancersEnabled !== undefined) return;
+    // Sync site settings (Freelancer toggle) immediately on mount only if parent didn't pass it
     const handleSync = () => {
       getSiteSettings().then((s) => {
         if (s && typeof s.freelancers_enabled === 'boolean') {
@@ -492,16 +507,14 @@ export default function LandingPage({
     window.addEventListener('focus', handleSync);
     const onVisChange = () => { if (!document.hidden) handleSync(); };
     document.addEventListener('visibilitychange', onVisChange);
-    const pollTimer = setInterval(handleSync, 2500);
 
     return () => {
       window.removeEventListener('luco_settings_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
       document.removeEventListener('visibilitychange', onVisChange);
-      clearInterval(pollTimer);
     };
-  }, []);
+  }, [propFreelancersEnabled]);
 
   useEffect(() => {
     getPublicPlans().then((res) => {
@@ -510,7 +523,21 @@ export default function LandingPage({
       }
     }).catch(() => { });
 
-    // Fetch authentic registered candidates
+    getLandingContent().then((remoteContent) => {
+      if (remoteContent && Object.keys(remoteContent).length > 0) {
+        setLandingContent(mergeLandingContent(remoteContent));
+        setIsCustomLanding(true);
+      }
+    }).catch(() => { });
+  }, []);
+
+  useEffect(() => {
+    if (!freelancersEnabled) return;
+    import('../data/freelancersData')
+      .then((m) => setStaticFreelancers(m.FREELANCERS_DATA || []))
+      .catch(() => { });
+
+    // Fetch authentic registered candidates only when freelancer section is active
     fetchPublicCandidates({ limit: 50 })
       .then((res) => {
         if (res?.candidates && res.candidates.length > 0) {
@@ -519,7 +546,7 @@ export default function LandingPage({
       })
       .catch(() => { });
 
-    // Fetch live scraped openings total count for stats (default me list nahi aayegi, jab type kare tabhi aayegi)
+    // Fetch live scraped openings total count for stats only when freelancer section is active
     fetchPublicScrapedJobs({ limit: 1 })
       .then((res) => {
         if (res?.totalCount) {
@@ -527,7 +554,13 @@ export default function LandingPage({
         }
       })
       .catch(() => { });
-  }, []);
+  }, [freelancersEnabled]);
+
+  useEffect(() => {
+    if (jobSearchText.trim().length > 0) {
+      void import('./ResumeCheckView.css');
+    }
+  }, [jobSearchText]);
 
   useEffect(() => {
     if (window.location.hash) {
@@ -575,7 +608,7 @@ export default function LandingPage({
       cta: 'Get Verified — from ₹49/month'
     },
     candidate: {
-      color: '#111827',
+      color: '#4A3AE0',
       tint: 'var(--lavender-50)',
       freeAmt: '₹0',
       freeUnit: '/forever',
@@ -599,7 +632,7 @@ export default function LandingPage({
       cta: 'Get Verified — from ₹49/month'
     },
     recruiter: {
-      color: '#111827',
+      color: '#4A3AE0',
       tint: 'var(--lavender-50)',
       freeAmt: '₹0',
       freeUnit: '/forever',
@@ -730,23 +763,125 @@ export default function LandingPage({
     return DEFAULT_CANDIDATE_PLANS;
   }, [dbPlans]);
 
+  const DEFAULT_RECRUITER_PLANS: PlanItem[] = [
+    {
+      id: 101,
+      name: 'Free Starter',
+      category: 'recruiter',
+      price_amount: '₹0',
+      price_unit: '/forever',
+      cv_limit: 5,
+      is_custom: false,
+      is_boost_plan: false,
+      description: 'Post unlimited free jobs and preview top talent profiles.',
+      features: [
+        'Post unlimited free job openings',
+        'View up to 5 candidate CVs',
+        'Instant matching candidate alerts',
+        'Upgrade or boost any job anytime',
+      ],
+      cta_text: 'Start Free — ₹0',
+      badge: 'FREE FOREVER',
+      is_popular: false,
+      is_active: true,
+    },
+    {
+      id: 102,
+      name: 'Recruiter Pro',
+      category: 'recruiter',
+      price_amount: '₹1,499',
+      price_unit: '/month',
+      cv_limit: 100,
+      is_custom: false,
+      is_boost_plan: false,
+      description: 'Unlock direct hiring with 100 full candidate CV unlocks per month.',
+      features: [
+        'View up to 100 full candidate CVs',
+        'AI-shortlisted top 5–6 matches per job',
+        'Unlimited direct messages to candidates',
+        'Priority recruiter verification badge',
+      ],
+      cta_text: 'Upgrade to Pro — ₹1,499',
+      badge: 'MOST POPULAR',
+      is_popular: true,
+      is_active: true,
+    },
+    {
+      id: 103,
+      name: 'Custom Plan',
+      category: 'recruiter',
+      price_amount: '₹4,999',
+      price_unit: '/month',
+      cv_limit: 500,
+      is_custom: true,
+      is_boost_plan: false,
+      description: 'Flexible CV view volume configured from Admin for scaling teams.',
+      features: [
+        'View up to 500 candidate CVs',
+        'Bulk hiring & multi-role shortlist access',
+        'Admin-adjustable CV allowance',
+        'Dedicated hiring support',
+      ],
+      cta_text: 'Choose Custom Plan',
+      badge: 'CUSTOM PLAN',
+      is_popular: false,
+      is_active: true,
+    },
+    {
+      id: 104,
+      name: 'Job Boost Plan',
+      category: 'recruiter',
+      price_amount: '₹499',
+      price_unit: '/7-day boost',
+      cv_limit: 0,
+      is_custom: false,
+      is_boost_plan: true,
+      description: 'Boost any free posted job to featured top placement for 7 days.',
+      features: [
+        'Pin your free job to Featured Top Results',
+        '3x higher visibility & candidate apply rate',
+        'Instant matching talent notifications',
+        'Activate directly inside Recruiter Panel',
+      ],
+      cta_text: 'Get Job Boost — ₹499',
+      badge: 'JOB BOOST',
+      is_popular: false,
+      is_active: true,
+    },
+  ];
+
+  const recruiterPlans = useMemo(() => {
+    const fromDb = dbPlans.filter(p => p.category === 'recruiter' && p.is_active);
+    if (fromDb.length >= 4) return fromDb;
+    if (fromDb.length > 0) {
+      const merged = [...fromDb];
+      DEFAULT_RECRUITER_PLANS.forEach((fallback) => {
+        if (merged.length < 4 && !merged.some((p) => p.name.toLowerCase() === fallback.name.toLowerCase())) {
+          merged.push(fallback);
+        }
+      });
+      return merged;
+    }
+    return DEFAULT_RECRUITER_PLANS;
+  }, [dbPlans]);
+
   return (
     <div className="landing-page-root">
       {/* HERO */}
       <section className="hero">
         <div className="hero-content">
           <h1>
-            Your Next Job.<br />
-            {freelancersEnabled ? (
+            {landingContent.heroTitleLine1}<br />
+            {freelancersEnabled && !isCustomLanding ? (
               <>Or Your Next <span className="accent">Client.</span></>
             ) : (
-              <>Or Your Next <span className="accent">Hire.</span></>
+              <>{landingContent.heroTitlePrefix} <span className="accent">{landingContent.heroTitleAccent}</span></>
             )}
           </h1>
           <p className="sub">
-            {freelancersEnabled
+            {freelancersEnabled && !isCustomLanding
               ? "Job seekers: free resume check. Freelancers: get listed free. Recruiters: find & hire freelancers free. Ek hi platform, teeno ke liye."
-              : "Job seekers: free resume check. Candidates: get listed free. Recruiters: find & hire top candidates free. Ek hi platform, dono ke liye."}
+              : landingContent.heroSubtitle}
           </p>
 
           <div className="hero-btns">
@@ -759,7 +894,7 @@ export default function LandingPage({
                 if (onOpenResumeCheck) onOpenResumeCheck('');
               }}
             >
-              Why am I not getting hired?
+              {landingContent.heroPrimaryCta}
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
                 <path d="M5 12h14M13 6l6 6-6 6" />
               </svg>
@@ -782,7 +917,8 @@ export default function LandingPage({
                 <input
                   type="text"
                   className="hero-prominent-search-input"
-                  placeholder="Search jobs (e.g. React, Accountant, Python, Designer)..."
+                  aria-label="Search jobs by role, skill, or company"
+                  placeholder={landingContent.heroSearchPlaceholder}
                   value={jobSearchText}
                   onChange={(e) => setJobSearchText(e.target.value)}
                   onFocus={() => {
@@ -877,300 +1013,300 @@ export default function LandingPage({
       {/* VERIFIED JOBS SECTION ON HOME: ONLY WHEN USER TYPES SEARCH TEXT */}
       {Boolean(jobSearchText.trim()) && (
         <section id="homeJobsResultsSection" className="home-inline-jobs-section">
-        <div className="luco-jobsearch-wrap">
-          <div className="pg">
-            {/* RESULTS COUNT & TOP VIEW ALL LINK */}
-            <div className="cnt">
-              <span>
-                <b>{(searchedTotalCount > 0 ? searchedTotalCount : searchedJobsList.length).toLocaleString('en-IN')} verified jobs</b> {Boolean(jobSearchText.trim()) ? `found matching "${jobSearchText}"` : 'live on LucoHire'} {searchedJobsList.length > 0 && `(Showing 1–${Math.min(6, searchedJobsList.length)})`}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (onOpenJobsSearch) onOpenJobsSearch(jobSearchText);
-                  else if (onOpenResumeCheck) onOpenResumeCheck(jobSearchText);
-                }}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#4F46E5',
-                  fontWeight: 600,
-                  fontSize: '13.5px',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  padding: '4px 8px'
-                }}
-              >
-                View all ({searchedTotalCount > 0 ? searchedTotalCount.toLocaleString('en-IN') : '38,500+'}) jobs →
-              </button>
-            </div>
-
-            {isSearchingJobs ? (
-              <div style={{ textAlign: 'center', padding: '50px 20px', color: '#6B7280' }}>
-                <div style={{ fontSize: '32px', marginBottom: '12px' }}>⏳</div>
-                <div style={{ fontWeight: 600, fontSize: '15px' }}>Searching live verified jobs...</div>
-              </div>
-            ) : searchedJobsList.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '40px 20px', background: '#fff', borderRadius: '16px', border: '1px solid #E5E7EB' }}>
-                <div style={{ fontSize: '32px', marginBottom: '8px' }}>🔍</div>
-                <h4 style={{ margin: '0 0 8px', fontSize: '18px', color: '#111827', fontWeight: 700 }}>Not Found — No jobs found matching "{jobSearchText}"</h4>
-                <p style={{ margin: '0 0 16px', fontSize: '14px', color: '#6B7280' }}>Data nahi mila. Try searching for another role or show all verified jobs.</p>
+          <div className="luco-jobsearch-wrap">
+            <div className="pg">
+              {/* RESULTS COUNT & TOP VIEW ALL LINK */}
+              <div className="cnt">
+                <span>
+                  <b>{(searchedTotalCount > 0 ? searchedTotalCount : searchedJobsList.length).toLocaleString('en-IN')} verified jobs</b> {Boolean(jobSearchText.trim()) ? `found matching "${jobSearchText}"` : 'live on LucoHire'} {searchedJobsList.length > 0 && `(Showing 1–${Math.min(6, searchedJobsList.length)})`}
+                </span>
                 <button
                   type="button"
-                  style={{
-                    padding: '8px 18px',
-                    background: '#4F46E5',
-                    color: '#fff',
-                    border: 'none',
-                    borderRadius: '8px',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  onClick={() => {
-                    setJobSearchText('');
-                    handleHeroSearch('');
-                  }}
-                >
-                  Show All Verified Jobs
-                </button>
-              </div>
-            ) : (
-              <div className="list">
-                {searchedJobsList.slice(0, 6).map((job) => {
-                  const isDescOpen = !!expandedDescs[job.id];
-                  const isApplied = !!appliedJobIds[job.id];
-                  const match = evaluateJobMatch(job);
-
-                  return (
-                    <article key={job.id} className="card">
-                      {/* MAIN JOB INFO */}
-                      <div className="main">
-                        <div className="card-header-layout">
-                          <div className="card-left-info">
-                            <span
-                              className="logo"
-                              style={{
-                                background: job.logoBg,
-                                color: job.logoColor
-                              }}
-                            >
-                              {job.logo}
-                            </span>
-                            <div className="info">
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                <h3 style={{ margin: 0 }}>{job.title}</h3>
-                                {match.isFit && (
-                                  <span style={{
-                                    background: '#ECFDF5',
-                                    color: '#047857',
-                                    fontSize: '11px',
-                                    fontWeight: 700,
-                                    padding: '2px 8px',
-                                    borderRadius: '999px',
-                                    border: '1px solid #A7F3D0'
-                                  }}>
-                                    ✓ {match.matchScore}% Match
-                                  </span>
-                                )}
-                              </div>
-                              <div className="co">{job.meta}</div>
-                            </div>
-                          </div>
-
-                          <div className="card-right-action">
-                            <div className="sal">{job.salary}</div>
-                            <div className="btns">
-                              <button
-                                type="button"
-                                className="apply"
-                                onClick={() => handleApply(job)}
-                              >
-                                {isApplied ? 'Application Sent ✓' : 'Apply Now'}
-                                {!isApplied && (
-                                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                    <path d="M5 12h14M13 6l6 6-6 6" />
-                                  </svg>
-                                )}
-                              </button>
-
-                              <button
-                                type="button"
-                                className="desc"
-                                onClick={() => toggleExpandDesc(job.id)}
-                              >
-                                {isDescOpen ? 'Hide description' : 'See full description'}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {isDescOpen && (
-                          <div className="job-full-desc">
-                            <div
-                              className="job-desc-rich-body"
-                              dangerouslySetInnerHTML={{ __html: formatJobDescriptionHtml(job.description) }}
-                            />
-                            <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #E5E7EB', fontSize: '12px', color: '#6B7280' }}>
-                              <b>Location:</b> {job.location} | <b>Mode:</b> {job.mode} | <b>Type:</b> {job.type}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* AI RESUME CHECK WARNING SECTION */}
-                      <section className="ai">
-                        <div className="head">
-                          <span className="wi">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M12 3l10 18H2z" />
-                              <path d="M12 10v5M12 18h.01" />
-                            </svg>
-                          </span>
-                          <span className="wt">
-                            <small>AI Resume Check</small>
-                            <b>{match.isFit ? `Match Fit (${match.matchScore}%) — Verified Match` : "Wait — don't apply immediately"}</b>
-                          </span>
-                        </div>
-
-                        <div className="body">
-                          <div className="h">{match.isFit ? "Here's why your resume is a strong fit" : "Here's what our AI found"}</div>
-                          <div className="hs">{match.summary}</div>
-
-                          {/* 4 CORE FINDINGS IN RESPONSIVE GRID */}
-                          <ul className="findings-grid">
-                            <li>
-                              <span className="ii">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                  <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" />
-                                  <circle cx="12" cy="12" r="3" />
-                                </svg>
-                              </span>
-                              <span>See yourself the way a recruiter would see your profile</span>
-                            </li>
-
-                            <li>
-                              <span className="ii">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                  <circle cx="9" cy="8" r="3.5" />
-                                  <path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5c2 .7 3.5 2.6 3.5 5.5" />
-                                </svg>
-                              </span>
-                              <span>
-                                {match.isFit
-                                  ? `Matching competencies: ${match.matchedSkills.slice(0, 3).join(', ') || 'Core Tech Stack'}`
-                                  : `Missing JD keywords: ${match.missingSkills.slice(0, 3).join(', ')}`}
-                              </span>
-                            </li>
-
-                            <li>
-                              <span className="ii">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                  <path d="M4 20h4L19 9l-4-4L4 16z" />
-                                </svg>
-                              </span>
-                              <span>
-                                {match.isFit
-                                  ? 'Your experience and skill profile match recruiter shortlisting criteria'
-                                  : 'See the changes you should make in your resume before applying'}
-                              </span>
-                            </li>
-
-                            <li>
-                              <span className="ii">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                  <path d="M3 17l6-6 4 4 8-8M15 7h6v6" />
-                                </svg>
-                              </span>
-                              <span>Discover what could make you a much stronger candidate</span>
-                            </li>
-                          </ul>
-
-                          {/* ACTION BAR: When resume has missing skills, direct button to Build / Update Resume! */}
-                          {!match.isFit && (
-                            <div style={{
-                              marginTop: 14,
-                              paddingTop: 12,
-                              borderTop: '1px solid rgba(239, 68, 68, 0.2)',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              flexWrap: 'wrap',
-                              gap: 10
-                            }}>
-                              <span style={{ fontSize: '13px', color: '#991B1B', fontWeight: 600 }}>
-                                Missing keywords detected. Don't risk instant ATS rejection.
-                              </span>
-                              <button
-                                type="button"
-                                style={{
-                                  background: '#4F46E5',
-                                  color: '#FFFFFF',
-                                  border: 'none',
-                                  borderRadius: '8px',
-                                  padding: '8px 16px',
-                                  fontSize: '13px',
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 6,
-                                  boxShadow: '0 2px 8px rgba(79, 70, 229, 0.25)',
-                                  transition: 'all 0.15s ease'
-                                }}
-                                onClick={() => {
-                                  if (onOpenResumeCheck) onOpenResumeCheck(job.title);
-                                }}
-                              >
-                                🛠️ Update Resume / Build My Resume →
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </section>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* VIEW ALL BUTTON (shown when > 4 jobs) */}
-            {!isSearchingJobs && (searchedTotalCount > 4 || searchedJobsList.length > 4) && (
-              <div style={{ textAlign: 'center', marginTop: '32px' }}>
-                <button
-                  type="button"
-                  className="home-inline-view-all-btn"
-                  style={{
-                    background: '#4F46E5',
-                    color: '#FFFFFF',
-                    border: 'none',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px',
-                    height: '46px',
-                    padding: '0 28px',
-                    borderRadius: '10px',
-                    fontWeight: 700,
-                    fontSize: '15px',
-                    boxShadow: '0 4px 14px rgba(79, 70, 229, 0.35)',
-                    cursor: 'pointer'
-                  }}
                   onClick={() => {
                     if (onOpenJobsSearch) onOpenJobsSearch(jobSearchText);
                     else if (onOpenResumeCheck) onOpenResumeCheck(jobSearchText);
                   }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#4F46E5',
+                    fontWeight: 600,
+                    fontSize: '13.5px',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '4px 8px'
+                  }}
                 >
-                  <span style={{ color: '#FFFFFF', fontWeight: 700 }}>
-                    View all {(searchedTotalCount > 0 ? searchedTotalCount : searchedJobsList.length).toLocaleString('en-IN')} jobs
-                  </span>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M5 12h14M13 6l6 6-6 6" />
-                  </svg>
+                  View all ({searchedTotalCount > 0 ? searchedTotalCount.toLocaleString('en-IN') : '38,500+'}) jobs →
                 </button>
               </div>
-            )}
+
+              {isSearchingJobs ? (
+                <div style={{ textAlign: 'center', padding: '50px 20px', color: '#6B7280' }}>
+                  <div style={{ fontSize: '32px', marginBottom: '12px' }}>⏳</div>
+                  <div style={{ fontWeight: 600, fontSize: '15px' }}>Searching live verified jobs...</div>
+                </div>
+              ) : searchedJobsList.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '40px 20px', background: '#fff', borderRadius: '16px', border: '1px solid #E5E7EB' }}>
+                  <div style={{ fontSize: '32px', marginBottom: '8px' }}>🔍</div>
+                  <h4 style={{ margin: '0 0 8px', fontSize: '18px', color: '#111827', fontWeight: 700 }}>Not Found — No jobs found matching "{jobSearchText}"</h4>
+                  <p style={{ margin: '0 0 16px', fontSize: '14px', color: '#6B7280' }}>Data nahi mila. Try searching for another role or show all verified jobs.</p>
+                  <button
+                    type="button"
+                    style={{
+                      padding: '8px 18px',
+                      background: '#4F46E5',
+                      color: '#fff',
+                      border: 'none',
+                      borderRadius: '8px',
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                    onClick={() => {
+                      setJobSearchText('');
+                      handleHeroSearch('');
+                    }}
+                  >
+                    Show All Verified Jobs
+                  </button>
+                </div>
+              ) : (
+                <div className="list">
+                  {searchedJobsList.slice(0, 6).map((job) => {
+                    const isDescOpen = !!expandedDescs[job.id];
+                    const isApplied = !!appliedJobIds[job.id];
+                    const match = evaluateJobMatch(job);
+
+                    return (
+                      <article key={job.id} className="card">
+                        {/* MAIN JOB INFO */}
+                        <div className="main">
+                          <div className="card-header-layout">
+                            <div className="card-left-info">
+                              <span
+                                className="logo"
+                                style={{
+                                  background: job.logoBg,
+                                  color: job.logoColor
+                                }}
+                              >
+                                {job.logo}
+                              </span>
+                              <div className="info">
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                  <h3 style={{ margin: 0 }}>{job.title}</h3>
+                                  {match.isFit && (
+                                    <span style={{
+                                      background: '#ECFDF5',
+                                      color: '#047857',
+                                      fontSize: '11px',
+                                      fontWeight: 700,
+                                      padding: '2px 8px',
+                                      borderRadius: '999px',
+                                      border: '1px solid #A7F3D0'
+                                    }}>
+                                      ✓ {match.matchScore}% Match
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="co">{job.meta}</div>
+                              </div>
+                            </div>
+
+                            <div className="card-right-action">
+                              <div className="sal">{job.salary}</div>
+                              <div className="btns">
+                                <button
+                                  type="button"
+                                  className="apply"
+                                  onClick={() => handleApply(job)}
+                                >
+                                  {isApplied ? 'Application Sent ✓' : 'Apply Now'}
+                                  {!isApplied && (
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                      <path d="M5 12h14M13 6l6 6-6 6" />
+                                    </svg>
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  className="desc"
+                                  onClick={() => toggleExpandDesc(job.id, job.description)}
+                                >
+                                  {isDescOpen ? 'Hide description' : 'See full description'}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {isDescOpen && (
+                            <div className="job-full-desc">
+                              <div
+                                className="job-desc-rich-body"
+                                dangerouslySetInnerHTML={{ __html: jobDescHtmlMap[job.id] || '' }}
+                              />
+                              <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #E5E7EB', fontSize: '12px', color: '#6B7280' }}>
+                                <b>Location:</b> {job.location} | <b>Mode:</b> {job.mode} | <b>Type:</b> {job.type}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* AI RESUME CHECK WARNING SECTION */}
+                        <section className="ai">
+                          <div className="head">
+                            <span className="wi">
+                              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 3l10 18H2z" />
+                                <path d="M12 10v5M12 18h.01" />
+                              </svg>
+                            </span>
+                            <span className="wt">
+                              <small>AI Resume Check</small>
+                              <b>{match.isFit ? `Match Fit (${match.matchScore}%) — Verified Match` : "Wait — don't apply immediately"}</b>
+                            </span>
+                          </div>
+
+                          <div className="body">
+                            <div className="h">{match.isFit ? "Here's why your resume is a strong fit" : "Here's what our AI found"}</div>
+                            <div className="hs">{match.summary}</div>
+
+                            {/* 4 CORE FINDINGS IN RESPONSIVE GRID */}
+                            <ul className="findings-grid">
+                              <li>
+                                <span className="ii">
+                                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                    <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" />
+                                    <circle cx="12" cy="12" r="3" />
+                                  </svg>
+                                </span>
+                                <span>See yourself the way a recruiter would see your profile</span>
+                              </li>
+
+                              <li>
+                                <span className="ii">
+                                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                    <circle cx="9" cy="8" r="3.5" />
+                                    <path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5c2 .7 3.5 2.6 3.5 5.5" />
+                                  </svg>
+                                </span>
+                                <span>
+                                  {match.isFit
+                                    ? `Matching competencies: ${match.matchedSkills.slice(0, 3).join(', ') || 'Core Tech Stack'}`
+                                    : `Missing JD keywords: ${match.missingSkills.slice(0, 3).join(', ')}`}
+                                </span>
+                              </li>
+
+                              <li>
+                                <span className="ii">
+                                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                    <path d="M4 20h4L19 9l-4-4L4 16z" />
+                                  </svg>
+                                </span>
+                                <span>
+                                  {match.isFit
+                                    ? 'Your experience and skill profile match recruiter shortlisting criteria'
+                                    : 'See the changes you should make in your resume before applying'}
+                                </span>
+                              </li>
+
+                              <li>
+                                <span className="ii">
+                                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                    <path d="M3 17l6-6 4 4 8-8M15 7h6v6" />
+                                  </svg>
+                                </span>
+                                <span>Discover what could make you a much stronger candidate</span>
+                              </li>
+                            </ul>
+
+                            {/* ACTION BAR: When resume has missing skills, direct button to Build / Update Resume! */}
+                            {!match.isFit && (
+                              <div style={{
+                                marginTop: 14,
+                                paddingTop: 12,
+                                borderTop: '1px solid rgba(239, 68, 68, 0.2)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                flexWrap: 'wrap',
+                                gap: 10
+                              }}>
+                                <span style={{ fontSize: '13px', color: '#991B1B', fontWeight: 600 }}>
+                                  Missing keywords detected. Don't risk instant ATS rejection.
+                                </span>
+                                <button
+                                  type="button"
+                                  style={{
+                                    background: '#4F46E5',
+                                    color: '#FFFFFF',
+                                    border: 'none',
+                                    borderRadius: '8px',
+                                    padding: '8px 16px',
+                                    fontSize: '13px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    boxShadow: '0 2px 8px rgba(79, 70, 229, 0.25)',
+                                    transition: 'all 0.15s ease'
+                                  }}
+                                  onClick={() => {
+                                    if (onOpenResumeCheck) onOpenResumeCheck(job.title);
+                                  }}
+                                >
+                                  🛠️ Update Resume / Build My Resume →
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </section>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* VIEW ALL BUTTON (shown when > 4 jobs) */}
+              {!isSearchingJobs && (searchedTotalCount > 4 || searchedJobsList.length > 4) && (
+                <div style={{ textAlign: 'center', marginTop: '32px' }}>
+                  <button
+                    type="button"
+                    className="home-inline-view-all-btn"
+                    style={{
+                      background: '#4F46E5',
+                      color: '#FFFFFF',
+                      border: 'none',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      height: '46px',
+                      padding: '0 28px',
+                      borderRadius: '10px',
+                      fontWeight: 700,
+                      fontSize: '15px',
+                      boxShadow: '0 4px 14px rgba(79, 70, 229, 0.35)',
+                      cursor: 'pointer'
+                    }}
+                    onClick={() => {
+                      if (onOpenJobsSearch) onOpenJobsSearch(jobSearchText);
+                      else if (onOpenResumeCheck) onOpenResumeCheck(jobSearchText);
+                    }}
+                  >
+                    <span style={{ color: '#FFFFFF', fontWeight: 700 }}>
+                      View all {(searchedTotalCount > 0 ? searchedTotalCount : searchedJobsList.length).toLocaleString('en-IN')} jobs
+                    </span>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M5 12h14M13 6l6 6-6 6" />
+                    </svg>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </section>
@@ -1180,7 +1316,7 @@ export default function LandingPage({
       {freelancersEnabled && (
         <div className="frl-section" id="freelancerSection">
           <div className="frl-head">
-            <h3 className="sec-title">Freelancers on LucoHire</h3>
+            <h2 className="sec-title">Freelancers on LucoHire</h2>
             <span className="frl-count">{scrapedTotal > 0 ? `${scrapedTotal}+ live` : '6,200+ live'}</span>
           </div>
 
@@ -1212,6 +1348,10 @@ export default function LandingPage({
                         <img
                           src={`https://randomuser.me/api/portraits/${d.img}.jpg`}
                           alt={d.name}
+                          width={48}
+                          height={48}
+                          loading="lazy"
+                          decoding="async"
                           onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }}
                         />
                         <span className="frl-online"></span>
@@ -1290,6 +1430,8 @@ export default function LandingPage({
                         Message
                       </button>
                       <button
+                        type="button"
+                        aria-label={isLiked ? 'Remove from favorites' : 'Save to favorites'}
                         className={`frl-btn-heart ${isLiked ? 'liked' : ''}`}
                         onClick={() => {
                           setLikedIds(prev => {
@@ -1323,74 +1465,76 @@ export default function LandingPage({
 
       {/* HOW LUCOHIRE WORKS — PERSONA CARDS */}
       <div className="persona-section" id="howItWorksSection">
-        <p className="eyebrow">How LucoHire Works</p>
-        <h3 className="sec-title">One platform. Two sides. Real work, done fast.</h3>
+        <p className="eyebrow">{landingContent.howEyebrow}</p>
+        <h2 className="sec-title">{landingContent.howTitle}</h2>
         <p className="sec-lead">
-          {freelancersEnabled
+          {freelancersEnabled && !isCustomLanding
             ? "Whether you're here to hire freelancers online or find freelance jobs that pay — here's what you get."
-            : "Whether you're here to hire top talent or find jobs that pay — here's what you get."}
+            : landingContent.howSubtitle}
         </p>
 
         <div className="persona-grid">
           <div className="persona-card seeker">
-            <span className="persona-tag">FOR JOB SEEKERS</span>
-            <h3>Free resume check, then a clear plan to get job-ready.</h3>
-            <p>No more guessing why applications go unanswered. See your gaps, close them, and track your readiness for the role you actually want.</p>
+            <span className="persona-tag">{landingContent.seekerTag}</span>
+            <h3>{landingContent.seekerTitle}</h3>
+            <p>{landingContent.seekerDesc}</p>
             <div className="persona-list">
-              <div className="persona-item"><span className="ic">✓</span>Instant ATS score with a fix-it list, not vague feedback</div>
-              <div className="persona-item"><span className="ic">✓</span>A 5-step guided path: Batao → Padhaao → Practice → Test → Bata do</div>
+              <div className="persona-item"><span className="ic">✓</span>{landingContent.seekerPoint1}</div>
+              <div className="persona-item"><span className="ic">✓</span>{landingContent.seekerPoint2}</div>
               <div className="persona-item">
                 <span className="ic">⚡</span>
-                {freelancersEnabled
+                {freelancersEnabled && !isCustomLanding
                   ? "List your skills too, and pick up freelance work while you search"
-                  : "List your skills too, and get noticed by top recruiters while you search"}
+                  : landingContent.seekerPoint3}
               </div>
             </div>
           </div>
 
           <div className="persona-card freelancer">
-            <span className="persona-tag">{freelancersEnabled ? "FOR FREELANCERS" : "FOR CANDIDATES"}</span>
-            <h3>{freelancersEnabled ? "Find freelance jobs online and get hired faster." : "Find jobs online and get hired faster."}</h3>
+            <span className="persona-tag">{freelancersEnabled && !isCustomLanding ? "FOR FREELANCERS" : landingContent.candidateTag}</span>
+            <h3>{freelancersEnabled && !isCustomLanding ? "Find freelance jobs online and get hired faster." : landingContent.candidateTitle}</h3>
             <p>
-              {freelancersEnabled
+              {freelancersEnabled && !isCustomLanding
                 ? "Create your free profile, get discovered by verified clients, and start earning from home — no bidding wars, no fee to apply."
-                : "Create your free profile, get discovered by top employers, and accelerate your career — no bidding wars, no fee to apply."}
+                : landingContent.candidateDesc}
             </p>
             <div className="persona-list">
               <div className="persona-item">
                 <span className="ic">✓</span>
-                {freelancersEnabled
+                {freelancersEnabled && !isCustomLanding
                   ? "Get notified the instant a client posts work matching your skill"
-                  : "Get notified the instant an employer posts work matching your skill"}
+                  : landingContent.candidatePoint1}
               </div>
-              <div className="persona-item"><span className="ic">✓</span>A verified profile ranks higher and gets picked first</div>
+              <div className="persona-item"><span className="ic">✓</span>{landingContent.candidatePoint2}</div>
               <div className="persona-item">
                 <span className="ic">⚡</span>
-                {freelancersEnabled
+                {freelancersEnabled && !isCustomLanding
                   ? "List every skill you freelance in — design, writing, dev, more"
-                  : "List every skill you have — design, writing, dev, more"}
+                  : landingContent.candidatePoint3}
               </div>
             </div>
           </div>
 
           <div className="persona-card recruiter">
-            <span className="persona-tag">{freelancersEnabled ? "FOR CLIENTS & RECRUITERS" : "FOR RECRUITERS & EMPLOYERS"}</span>
-            <h3>{freelancersEnabled ? "Hire freelancers online — fast, free and verified." : "Hire top candidates — fast, free and verified."}</h3>
+            <span className="persona-tag">{freelancersEnabled && !isCustomLanding ? "FOR CLIENTS & RECRUITERS" : landingContent.recruiterTag}</span>
+            <h3>{freelancersEnabled && !isCustomLanding ? "Hire freelancers online — fast, free and verified." : landingContent.recruiterTitle}</h3>
             <p>
-              {freelancersEnabled
+              {freelancersEnabled && !isCustomLanding
                 ? "Post a job for free and get matched with ID-verified freelancers across design, development, content, video and marketing."
-                : "Post a job for free and get matched with ID-verified candidates across design, development, content, video and marketing."}
+                : landingContent.recruiterDesc}
             </p>
             <div className="persona-list">
               <div className="persona-item">
                 <span className="ic">✓</span>
-                Message your first <b style={{ color: 'var(--green)' }}>4 {freelancersEnabled ? 'freelancers' : 'candidates'}</b> free on any requirement
+                <span>{landingContent.recruiterPoint1Prefix} <b style={{ color: 'var(--green)' }}>{freelancersEnabled && !isCustomLanding ? '4 freelancers' : landingContent.recruiterPoint1Highlight}</b> {landingContent.recruiterPoint1Suffix}</span>
               </div>
               <div className="persona-item">
                 <span className="ic">✓</span>
-                Every matching {freelancersEnabled ? 'freelancer' : 'candidate'} is notified the moment you post
+                {freelancersEnabled && !isCustomLanding
+                  ? "Every matching freelancer is notified the moment you post"
+                  : landingContent.recruiterPoint2}
               </div>
-              <div className="persona-item"><span className="ic">⚡</span>Too many applicants? Let us shortlist the top 5–6 for you</div>
+              <div className="persona-item"><span className="ic">⚡</span>{landingContent.recruiterPoint3}</div>
             </div>
           </div>
         </div>
@@ -1401,84 +1545,43 @@ export default function LandingPage({
       {/* YOUR PATH TO JOB-READY */}
       <div className="path2-section" id="oneFlowSection">
         <div className="center-head">
-          <p className="eyebrow mobile-eyebrow">Your Path to Job-Ready</p>
-          <span className="path2-badge desktop-badge"><span className="dot"></span>YOUR PATH TO JOB-READY</span>
-          <h3 className="path2-title sec-title">One flow, start to finish.</h3>
-          <p className="path2-lead sec-lead">So you're not jumping across 5 apps just to prep for one job.</p>
+          <p className="eyebrow mobile-eyebrow">{landingContent.pathEyebrow}</p>
+          <span className="path2-badge desktop-badge"><span className="dot"></span>{landingContent.pathEyebrow}</span>
+          <h2 className="path2-title sec-title">{landingContent.pathTitle}</h2>
+          <p className="path2-lead sec-lead">{landingContent.pathSubtitle}</p>
         </div>
 
         {/* Mobile View: Vertical list */}
         <div className="path2-list mobile-path-list">
-          <div className="path2-step">
-            <div className="path2-num">1</div>
-            <div className="path2-body">
-              <h4>Check karo and batao</h4>
-              <p>We compare the job to your profile and name the exact gaps — not a generic syllabus everyone gets.</p>
+          {landingContent.pathSteps.map((step, idx) => (
+            <div key={idx} className={`path2-step ${idx === 1 ? 'active' : ''}`}>
+              <div className="path2-num">{idx + 1}</div>
+              <div className="path2-body">
+                <h3>
+                  {step.title}
+                  {step.badge && <> <span className="path2-pill">{step.badge}</span></>}
+                </h3>
+                <p>{step.desc}</p>
+              </div>
             </div>
-          </div>
-          <div className="path2-step active">
-            <div className="path2-num">2</div>
-            <div className="path2-body">
-              <h4>Padhaao <span className="path2-pill">IN PROGRESS</span></h4>
-              <p>Bite-sized lessons on just those gaps — SQL joins, System Design basics, whatever's actually missing.</p>
-            </div>
-          </div>
-          <div className="path2-step">
-            <div className="path2-num">3</div>
-            <div className="path2-body">
-              <h4>Practice karao</h4>
-              <p>Real interview-style questions and scenarios, not flashcards — until it actually sticks.</p>
-            </div>
-          </div>
-          <div className="path2-step">
-            <div className="path2-num">4</div>
-            <div className="path2-body">
-              <h4>Test karo</h4>
-              <p>A timed test built like what recruiters actually screen for — no guessing your own score.</p>
-            </div>
-          </div>
-          <div className="path2-step">
-            <div className="path2-num">5</div>
-            <div className="path2-body">
-              <h4>Bata do — ready hoon ya nahi</h4>
-              <p>One straight verdict: job-ready, or exactly what's left before you can say yes.</p>
-            </div>
-          </div>
+          ))}
         </div>
 
         {/* Desktop View: 5 cards in a row */}
         <div className="path-grid desktop-path-grid">
-          <div className="path-card">
-            <div className="path2-num">1</div>
-            <h4>Check karo and batao</h4>
-            <p>We compare the job to your profile and name the exact gaps — not a generic syllabus everyone gets.</p>
-          </div>
-          <div className="path-card active">
-            <div className="path2-num">2</div>
-            <h4>Padhaao</h4>
-            <span className="path2-pill">IN PROGRESS</span>
-            <p>Bite-sized lessons on just those gaps — SQL joins, System Design basics, whatever's actually missing.</p>
-          </div>
-          <div className="path-card">
-            <div className="path2-num">3</div>
-            <h4>Practice karao</h4>
-            <p>Real interview-style questions and scenarios, not flashcards — until it actually sticks.</p>
-          </div>
-          <div className="path-card">
-            <div className="path2-num">4</div>
-            <h4>Test karo</h4>
-            <p>A timed test built like what recruiters actually screen for — no guessing your own score.</p>
-          </div>
-          <div className="path-card">
-            <div className="path2-num">5</div>
-            <h4>Bata do — ready hoon ya nahi</h4>
-            <p>One straight verdict: job-ready, or exactly what's left before you can say yes.</p>
-          </div>
+          {landingContent.pathSteps.map((step, idx) => (
+            <div key={idx} className={`path-card ${idx === 1 ? 'active' : ''}`}>
+              <div className="path2-num">{idx + 1}</div>
+              <h3>{step.title}</h3>
+              {step.badge && <span className="path2-pill">{step.badge}</span>}
+              <p>{step.desc}</p>
+            </div>
+          ))}
         </div>
 
         <div className="path2-progress">
           <div className="path2-target">🎯</div>
-          <p>Example: a Senior UX Designer candidate reaches <b>68% ready</b> after Padhaao — 2 topics left before "go apply."</p>
+          <p>{landingContent.pathProgressNote}</p>
           <div className="path2-bar"><span style={{ width: '68%' }}></span></div>
         </div>
 
@@ -1492,7 +1595,7 @@ export default function LandingPage({
               if (onOpenResumeCheck) onOpenResumeCheck('');
             }}
           >
-            Start My Resume Check
+            {landingContent.pathCta}
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
           </button>
         </div>
@@ -1502,24 +1605,60 @@ export default function LandingPage({
 
       {/* PRICING */}
       <div className="pricing-section" id="pricingSection">
-        <p className="eyebrow">Pricing Plans</p>
-        <h3 className="sec-title">Simple, transparent pricing</h3>
+        <p className="eyebrow">{landingContent.pricingEyebrow}</p>
+        <h2 className="sec-title">{landingContent.pricingTitle}</h2>
 
-        <div className="price-tabs">
-          <div
+        {/* Country / Currency Selector for Dynamic Global Pricing */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 6, margin: '12px auto 18px', maxWidth: 760 }}>
+          {SUPPORTED_COUNTRIES.map((c) => {
+            const active = pricingCountry === c.code;
+            return (
+              <button
+                key={c.code}
+                type="button"
+                onClick={() => setPricingCountry(c.code)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '6px 12px',
+                  borderRadius: 99,
+                  fontSize: 12.5,
+                  fontWeight: active ? 700 : 600,
+                  cursor: 'pointer',
+                  border: active ? '1.5px solid #4A3AE0' : '1px solid #E2E8F0',
+                  background: active ? '#EEF2FF' : '#FFFFFF',
+                  color: active ? '#4A3AE0' : '#475569',
+                }}
+              >
+                <span>{c.flag}</span>
+                <span>{c.currency}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="price-tabs" role="tablist" aria-label="Pricing category">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pricingTab !== 'recruiter'}
             className={`price-tab ${pricingTab !== 'recruiter' ? 'active' : ''}`}
             data-c={freelancersEnabled ? 'freelancer' : 'candidate'}
             onClick={() => setPricingTab(freelancersEnabled ? 'freelancer' : 'candidate')}
           >
             {freelancersEnabled ? 'Freelancer / Candidate' : 'Candidate'}
-          </div>
-          <div
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pricingTab === 'recruiter'}
             className={`price-tab ${pricingTab === 'recruiter' ? 'active' : ''}`}
             data-c="recruiter"
             onClick={() => setPricingTab('recruiter')}
           >
             Recruiter / Client
-          </div>
+          </button>
         </div>
 
         {pricingTab !== 'recruiter' ? (
@@ -1527,19 +1666,20 @@ export default function LandingPage({
             {candidatePlans.map((plan) => {
               const feats = Array.isArray(plan.features) ? plan.features : [];
               const isPopular = Boolean(plan.is_popular);
+              const resolved = resolvePlanPrice(plan, pricingCountry);
               return (
                 <div key={plan.id} className={`pricing-card-3 ${isPopular ? 'popular-card' : ''}`}>
                   {plan.badge && (
                     <div className="pricing-card-badge">{plan.badge}</div>
                   )}
                   <div className="pricing-card-header">
-                    <h4 className="pricing-card-title">{plan.name}</h4>
+                    <h3 className="pricing-card-title">{plan.name}</h3>
                     {plan.description && <p className="pricing-card-desc">{plan.description}</p>}
                   </div>
 
                   <div className="pricing-card-price-box">
                     <div className="pricing-card-price">
-                      <span className="price-val">{plan.price_amount}</span>
+                      <span className="price-val">{resolved.display}</span>
                       <span className="price-dur">{plan.price_unit || 'one-time'}</span>
                     </div>
                     {/* USES BADGE */}
@@ -1563,12 +1703,15 @@ export default function LandingPage({
                     <button
                       type="button"
                       className={`pricing-card-btn ${isPopular ? 'btn-popular' : 'btn-standard'}`}
+                      style={{ background: '#4A3AE0', color: '#FFFFFF', border: 'none' }}
                       onClick={() => {
                         if (onUpgradePlan) {
                           onUpgradePlan({
                             ...plan,
-                            price: plan.price_amount,
-                            price_amount: plan.price_amount,
+                            selectedCountry: pricingCountry,
+                            price: resolved.amount,
+                            price_amount: resolved.display,
+                            currency: resolved.currency,
                             role: 'candidate',
                           });
                         } else {
@@ -1579,7 +1722,9 @@ export default function LandingPage({
                         }
                       }}
                     >
-                      {plan.cta_text || `Choose ${plan.name} — ${plan.price_amount}`}
+                      {pricingCountry === 'IN'
+                        ? (plan.cta_text || `Choose ${plan.name} — ${resolved.display}`)
+                        : `Choose ${plan.name} — ${resolved.display}`}
                     </button>
                   </div>
                 </div>
@@ -1587,53 +1732,95 @@ export default function LandingPage({
             })}
           </div>
         ) : (
-          <div className="price-card">
-            <div className="price-cols">
-              <div className="price-col free">
-                <div className="price-col-lbl">Free</div>
-                <div className="price-amt">{currentPricing.freeAmt}<span>{currentPricing.freeUnit}</span></div>
-                {currentPricing.free.map((f: string, i: number) => (
-                  <div key={i} className="price-feat" style={{ color: 'var(--green)' }}>
-                    {CHK}<span style={{ color: 'var(--ink-soft)' }}>{f}</span>
+          <div
+            className="pricing-grid-3"
+            style={{
+              gridTemplateColumns: recruiterPlans.length >= 4 ? 'repeat(auto-fit, minmax(245px, 1fr))' : undefined,
+              maxWidth: recruiterPlans.length >= 4 ? '1180px' : undefined,
+              margin: '26px auto 0',
+            }}
+          >
+            {recruiterPlans.map((plan) => {
+              const feats = Array.isArray(plan.features) ? plan.features : [];
+              const isPopular = Boolean(plan.is_popular);
+              const resolved = resolvePlanPrice(plan, pricingCountry);
+              const cvLimit = Number(plan.cv_limit || 0);
+              return (
+                <div key={plan.id} className={`pricing-card-3 ${isPopular ? 'popular-card' : ''}`}>
+                  {plan.badge && (
+                    <div className="pricing-card-badge">{plan.badge}</div>
+                  )}
+                  <div className="pricing-card-header">
+                    <h3 className="pricing-card-title">{plan.name}</h3>
+                    {plan.description && <p className="pricing-card-desc">{plan.description}</p>}
                   </div>
-                ))}
-              </div>
-              <div className="price-col premium" style={{ background: currentPricing.tint }}>
-                <div className="premium-badge">{currentPricing.badge || 'WORTH IT'}</div>
-                <div className="price-col-lbl" style={{ color: currentPricing.color }}>Paid</div>
-                <div className="price-amt" style={{ color: currentPricing.color }}>
-                  {currentPricing.premAmt}<span style={{ color: currentPricing.color, opacity: 0.7 }}>{currentPricing.premUnit}</span>
+
+                  <div className="pricing-card-price-box">
+                    <div className="pricing-card-price">
+                      <span className="price-val">{resolved.display}</span>
+                      <span className="price-dur">{plan.price_unit || '/month'}</span>
+                    </div>
+                    <div className="pricing-card-uses">
+                      <span className="uses-target-icon">{plan.is_boost_plan ? '⚡' : '📄'}</span>
+                      <span className="uses-num">
+                        {plan.is_boost_plan ? '7-Day' : (cvLimit > 0 ? cvLimit : 'Custom')}
+                      </span>
+                      <span className="uses-lbl">
+                        {plan.is_boost_plan
+                          ? 'Featured Job Boost'
+                          : (plan.is_custom ? 'Custom CV Quota (Admin Set)' : 'Full Candidate CVs Allowed')}
+                      </span>
+                    </div>
+                  </div>
+
+                  <ul className="pricing-card-features">
+                    {feats.map((feat, i) => (
+                      <li key={i} className="pricing-card-feat-item">
+                        <span className="feat-chk">✓</span>
+                        <span>{feat}</span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="pricing-card-cta-box">
+                    <button
+                      type="button"
+                      className={`pricing-card-btn ${isPopular ? 'btn-popular' : 'btn-standard'}`}
+                      style={{ background: '#4A3AE0', color: '#FFFFFF', border: 'none' }}
+                      onClick={() => {
+                        if (resolved.amount <= 0) {
+                          if (currentUser && currentUser.role === 'recruiter') {
+                            onOpenRoleChooser();
+                          } else {
+                            onOpenRoleChooser();
+                          }
+                          return;
+                        }
+                        if (onUpgradePlan) {
+                          onUpgradePlan({
+                            ...plan,
+                            selectedCountry: pricingCountry,
+                            price: resolved.amount,
+                            price_amount: resolved.display,
+                            currency: resolved.currency,
+                            role: 'recruiter',
+                          });
+                        } else {
+                          const isLoggedIn = !!(currentUser || localStorage.getItem('token') || localStorage.getItem('luco_token'));
+                          if (!isLoggedIn) {
+                            onOpenRoleChooser();
+                          }
+                        }
+                      }}
+                    >
+                      {pricingCountry === 'IN'
+                        ? (plan.cta_text || `Choose ${plan.name} — ${resolved.display}`)
+                        : `Choose ${plan.name} — ${resolved.display}`}
+                    </button>
+                  </div>
                 </div>
-                {currentPricing.prem.map((f: string, i: number) => (
-                  <div key={i} className="price-feat" style={{ color: currentPricing.color }}>
-                    {CHK}<span style={{ color: 'var(--ink-soft)' }}>{f}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="price-why" dangerouslySetInnerHTML={{ __html: currentPricing.why }}></div>
-            <div className="price-social">
-              <div className="avatars"><span></span><span></span><span></span></div>
-              {currentPricing.social}
-            </div>
-            <div className="price-cta-row">
-              <button
-                className="price-cta"
-                style={{ background: currentPricing.color }}
-                onClick={() => {
-                  if (onUpgradePlan) {
-                    onUpgradePlan({ ...currentPricing, role: 'recruiter' });
-                    return;
-                  }
-                  const isLoggedIn = !!(currentUser || localStorage.getItem('token') || localStorage.getItem('luco_token'));
-                  if (!isLoggedIn) {
-                    onOpenRoleChooser();
-                  }
-                }}
-              >
-                {currentPricing.cta}
-              </button>
-            </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -1642,12 +1829,12 @@ export default function LandingPage({
 
       {/* TRUST */}
       <div className="trust-section" id="trustSection">
-        <p className="eyebrow">Why LucoHire</p>
-        <h3 className="sec-title trust-head">Built so both sides show up serious</h3>
+        <p className="eyebrow">{landingContent.trustEyebrow}</p>
+        <h2 className="sec-title trust-head">{landingContent.trustTitle}</h2>
         <div className="trust-row">
-          <div className="trust-item"><div className="ti-num">98%</div><div className="ti-lbl">Requirements get a response</div></div>
-          <div className="trust-item"><div className="ti-num">~12 min</div><div className="ti-lbl">{freelancersEnabled ? 'Avg. freelancer response time' : 'Avg. candidate response time'}</div></div>
-          <div className="trust-item"><div className="ti-num">4.7★</div><div className="ti-lbl">{freelancersEnabled ? 'Avg. freelancer rating' : 'Avg. candidate rating'}</div></div>
+          <div className="trust-item"><div className="ti-num">{landingContent.trustStat1Num}</div><div className="ti-lbl">{landingContent.trustStat1Label}</div></div>
+          <div className="trust-item"><div className="ti-num">{landingContent.trustStat2Num}</div><div className="ti-lbl">{freelancersEnabled && !isCustomLanding ? 'Avg. freelancer response time' : landingContent.trustStat2Label}</div></div>
+          <div className="trust-item"><div className="ti-num">{landingContent.trustStat3Num}</div><div className="ti-lbl">{freelancersEnabled && !isCustomLanding ? 'Avg. freelancer rating' : landingContent.trustStat3Label}</div></div>
         </div>
       </div>
 
@@ -1656,6 +1843,8 @@ export default function LandingPage({
         <div className="cr-preview-backdrop" onClick={() => setSelectedProfile(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
           <div className="cr-preview-modal" onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: '20px', width: '100%', maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto', padding: '24px', position: 'relative', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
             <button
+              type="button"
+              aria-label="Close modal"
               onClick={() => setSelectedProfile(null)}
               style={{ position: 'absolute', top: '18px', right: '18px', width: '32px', height: '32px', borderRadius: '50%', border: '1px solid #E5E7EB', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '16px', color: 'var(--ink-soft)' }}
             >
@@ -1666,6 +1855,10 @@ export default function LandingPage({
               <img
                 src={`https://randomuser.me/api/portraits/${selectedProfile.img}.jpg`}
                 alt={selectedProfile.name}
+                width={68}
+                height={68}
+                loading="lazy"
+                decoding="async"
                 style={{ width: '68px', height: '68px', borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--violet-700, #4A3AE0)' }}
               />
               <div>
@@ -1768,6 +1961,8 @@ export default function LandingPage({
         <div className="cr-preview-backdrop" onClick={() => setMessageTarget(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
           <div className="cr-preview-modal" onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: '20px', width: '100%', maxWidth: '480px', padding: '24px', position: 'relative', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
             <button
+              type="button"
+              aria-label="Close modal"
               onClick={() => setMessageTarget(null)}
               style={{ position: 'absolute', top: '18px', right: '18px', width: '32px', height: '32px', borderRadius: '50%', border: '1px solid #E5E7EB', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '16px', color: 'var(--ink-soft)' }}
             >

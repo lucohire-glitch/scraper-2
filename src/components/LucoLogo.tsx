@@ -50,3 +50,74 @@ export default function LucoLogo({ size = 32, className = '' }: LucoLogoProps) {
     </svg>
   );
 }
+
+interface LucoBrandProps {
+  variant?: 'light' | 'dark';
+  size?: 'sm' | 'md' | 'lg';
+  onClick?: () => void;
+  subtitle?: string;
+}
+
+/**
+ * Unified LucoHire Brand Lockup (same SVG mark + "LucoHire" typography across every page & modal).
+ */
+export function LucoBrand({ variant = 'light', size = 'md', onClick, subtitle }: LucoBrandProps) {
+  const iconBox = size === 'sm' ? 26 : size === 'lg' ? 34 : 28;
+  const svgSize = size === 'sm' ? 18 : size === 'lg' ? 24 : 20;
+  const fontSize = size === 'sm' ? 16 : size === 'lg' ? 21 : 18.5;
+
+  return (
+    <div
+      className="logo lucohire-unified-brand"
+      onClick={onClick}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 8,
+        cursor: onClick ? 'pointer' : 'default',
+        userSelect: 'none',
+        flexShrink: 0,
+      }}
+    >
+      <div
+        style={{
+          width: iconBox,
+          height: iconBox,
+          borderRadius: Math.round(iconBox * 0.26),
+          background: '#FFFFFF',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          boxShadow: '0 1px 4px rgba(15, 23, 42, 0.12)',
+          border: '1px solid #E5E7EB',
+          flexShrink: 0,
+        }}
+      >
+        <LucoLogo size={svgSize} />
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.1 }}>
+        <div
+          style={{
+            fontFamily: "'Fraunces', Georgia, serif",
+            fontSize,
+            fontWeight: 700,
+            letterSpacing: '-0.02em',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <span className="luco" style={{ color: variant === 'dark' ? '#FFFFFF' : '#111827' }}>
+            Luco
+          </span>
+          <span className="hire" style={{ color: variant === 'dark' ? '#DDD6FE' : '#4A3AE0' }}>
+            Hire
+          </span>
+        </div>
+        {subtitle && (
+          <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.06em', color: variant === 'dark' ? 'rgba(255,255,255,0.72)' : '#6B7280' }}>
+            {subtitle}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

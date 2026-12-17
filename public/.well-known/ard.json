@@ -1,0 +1,73 @@
+{
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "LucoHire",
+    "identifier": "did:web:lucohire.com",
+    "documentationUrl": "https://lucohire.com/llms.txt",
+    "logoUrl": "https://lucohire.com/logo.png"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:lucohire.com:api:resume-analyzer",
+      "displayName": "LucoHire AI ATS Resume Analyzer",
+      "type": "application/agent-skills+json",
+      "url": "https://lucohire.com/resume-check",
+      "description": "Analyze a candidate resume against a target role or job description for ATS compatibility score, 6-second recruiter scan verdict, and missing JD keywords.",
+      "tags": ["ats", "resume", "career", "hiring", "india"],
+      "capabilities": ["ResumeScore", "KeywordGapAnalysis", "BulletRewrite"],
+      "representativeQueries": [
+        "check my ATS resume score on LucoHire",
+        "find missing job description keywords in my resume",
+        "analyze my resume for recruiter shortlisting"
+      ],
+      "version": "1.0.0",
+      "updatedAt": "2026-11-20T00:00:00Z"
+    },
+    {
+      "identifier": "urn:air:lucohire.com:api:verified-jobs",
+      "displayName": "LucoHire Verified Direct-Company Job Search",
+      "type": "application/agent-skills+json",
+      "url": "https://lucohire.com/api/scraper/public-jobs",
+      "description": "Search verified direct-company job openings across India by role, skill, company, or city via public JSON API or /jobs?q= search.",
+      "tags": ["jobs", "hiring", "direct-company", "india"],
+      "capabilities": ["JobSearch", "SkillFilter", "CompanyListings"],
+      "representativeQueries": [
+        "search verified React developer jobs in India",
+        "find remote software engineer openings on LucoHire",
+        "browse direct company job listings"
+      ],
+      "version": "1.0.0",
+      "updatedAt": "2026-11-20T00:00:00Z"
+    },
+    {
+      "identifier": "urn:air:lucohire.com:api:pricing-plans",
+      "displayName": "LucoHire Plans and Pricing",
+      "type": "application/agent-skills+json",
+      "url": "https://lucohire.com/api/plans",
+      "description": "Retrieve current INR pricing plans including Basic (499 INR), Standard (999 INR), Premium (1499 INR), and recruiter packages.",
+      "tags": ["pricing", "plans", "inr"],
+      "capabilities": ["ListPlans", "ComparePricing"],
+      "representativeQueries": [
+        "what are LucoHire resume plan prices in INR",
+        "compare LucoHire Basic Standard and Premium plans"
+      ],
+      "version": "1.0.0",
+      "updatedAt": "2026-11-20T00:00:00Z"
+    },
+    {
+      "identifier": "urn:air:lucohire.com:docs:llms-guide",
+      "displayName": "LucoHire LLMs Documentation Guide",
+      "type": "text/markdown; profile=\"urn:air:agent-skills\"",
+      "url": "https://lucohire.com/llms.txt",
+      "description": "Plain-text markdown overview of LucoHire pages, verified job search routes, INR pricing tiers, and machine-readable endpoints.",
+      "tags": ["documentation", "llms-txt", "discovery"],
+      "capabilities": ["SiteOverview", "EndpointDirectory"],
+      "representativeQueries": [
+        "summarize LucoHire platform features and routes",
+        "find LucoHire machine-readable API documentation"
+      ],
+      "version": "1.0.0",
+      "updatedAt": "2026-11-20T00:00:00Z"
+    }
+  ]
+}
