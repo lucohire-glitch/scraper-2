@@ -172,6 +172,10 @@ router.get('/companies', requireAdmin, asyncHandler(async (req, res) => {
   res.json(await forwardToScraperVps(`/api/companies${suffix}`));
 }));
 
+router.post('/companies', requireAdmin, asyncHandler(async (req, res) => {
+  res.status(201).json(await forwardToScraperVps('/api/companies', { method: 'POST', body: req.body || {} }));
+}));
+
 router.post('/companies/enrich-websites', requireAdmin, asyncHandler(async (req, res) => {
   res.json(await forwardToScraperVps('/api/companies/enrich-websites', { method: 'POST', body: req.body || {} }));
 }));

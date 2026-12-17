@@ -247,7 +247,7 @@ function walkNextDataForCompanies(node, depth, out, defaultCategory) {
   }
 }
 
-function extractFromHtmlCss(htmlText, baseUrl, cfg, defaultCategory) {
+function extractFromHtmlCss(htmlText, baseUrl, cfg, defaultCategory, portalName = '') {
   const $ = cheerio.load(htmlText);
   const out = [];
 
@@ -402,7 +402,7 @@ function extractFromHtmlCss(htmlText, baseUrl, cfg, defaultCategory) {
     if (cleanOrgs.length > 0) return cleanOrgs;
   }
 
-  // Preset 4: JSON-LD JobPosting scripts (structured & safe — NO full description taken)
+  // Preset 4: JSON-LD JobPosting + Organization/Employer scripts (structured & safe — NO full JD taken)
   $('script[type="application/ld+json"]').each((_idx, el) => {
     const raw = $(el).html();
     if (!raw) return;
@@ -412,17 +412,38 @@ function extractFromHtmlCss(htmlText, baseUrl, cfg, defaultCategory) {
       for (const node of nodes) {
         if (!node || typeof node !== 'object') continue;
         const types = Array.isArray(node['@type']) ? node['@type'] : [node['@type']];
-        if (!types.some((t) => String(t || '').toLowerCase().includes('jobposting'))) continue;
-        const org = node.hiringOrganization || {};
-        const companyName = org.name || '';
-        const website = org.sameAs || org.url || '';
-        const addr = node.jobLocation?.address || node.jobLocation?.[0]?.address || {};
-        const city = addr.addressLocality || addr.addressRegion || cfg.default_city || '';
-        const category = node.occupationalCategory || cfg.default_category || defaultCategory;
-        const rec = sanitizeCompanyRecord({ company_name: companyName, website, city, category }, defaultCategory);
-        if (rec) out.push(rec);
+        const lowerTypes = types.map((t) => String(t || '').toLowerCase());
+        if (lowerTypes.some((t) => t.includes('jobposting'))) {
+          const org = node.hiringOrganization || {};
+          const companyName = org.name || '';
+          const website = org.sameAs || org.url || '';
+          const addr = node.jobLocation?.address || node.jobLocation?.[0]?.address || {};
+          const city = addr.addressLocality || addr.addressRegion || cfg.default_city || '';
+          const category = node.occupationalCategory || cfg.default_category || defaultCategory;
+          const rec = sanitizeCompanyRecord({ company_name: companyName, website, city, category }, defaultCategory);
+          if (rec) out.push(rec);
+        } else if (lowerTypes.some((t) => ['organization', 'corporation', 'localbusiness', 'educationalorganization'].includes(t))) {
+          const companyName = node.name || node.legalName || '';
+          const website = (Array.isArray(node.sameAs) ? node.sameAs[0] : node.sameAs) || node.url || baseUrl;
+          const addr = node.address || {};
+          const city = addr.addressLocality || addr.addressRegion || cfg.default_city || 'India';
+          const rec = sanitizeCompanyRecord({ company_name: companyName, website, city, category: cfg.default_category || defaultCategory }, defaultCategory);
+          if (rec) out.push(rec);
+        }
       }
     } catch {}
+  });
+  if (out.length > 0) return out;
+
+  // Preset 4b: Schema.org microdata or data-company attributes
+  $('[itemprop="hiringOrganization"], [data-company], [data-company-name]').each((_idx, el) => {
+    const $el = $(el);
+    const companyName = cleanText($el.attr('data-company-name') || $el.attr('data-company') || $el.text(), 160);
+    const rec = sanitizeCompanyRecord(
+      { company_name: companyName, website: '', city: cfg.default_city || '', category: defaultCategory },
+      defaultCategory
+    );
+    if (rec) out.push(rec);
   });
   if (out.length > 0) return out;
 
@@ -459,6 +480,35 @@ function extractFromHtmlCss(htmlText, baseUrl, cfg, defaultCategory) {
       if (rec) out.push(rec);
     });
     if (out.length > 0) break;
+  }
+
+  // Fallback 2: Direct official company website or company careers page (zero CSS selectors needed)
+  if (out.length === 0 && !isThirdPartyPortalDomain(baseUrl)) {
+    const ogSite = cleanText($('meta[property="og:site_name"]').attr('content') || '', 120);
+    const appName = cleanText($('meta[name="application-name"]').attr('content') || '', 120);
+    const titleHead = cleanText($('title').first().text().split(/[|–—:-]/)[0] || '', 120);
+    const cleanBrandCandidate = (val) =>
+      cleanText(val, 120)
+        .replace(/\b(?:careers?|jobs?|hiring|official\s*site|home\s*page|welcome\s+to)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const candidateBrand =
+      cleanBrandCandidate(ogSite) ||
+      cleanBrandCandidate(appName) ||
+      cleanBrandCandidate(titleHead) ||
+      cleanBrandCandidate(portalName);
+
+    const rec = sanitizeCompanyRecord(
+      {
+        company_name: candidateBrand,
+        website: toOriginWebsite(baseUrl),
+        city: cfg.default_city || 'India',
+        category: cfg.default_category || defaultCategory,
+      },
+      defaultCategory
+    );
+    if (rec) out.push(rec);
   }
 
   return out;
@@ -588,7 +638,7 @@ export async function extractCompaniesFromPortalConfig(portal) {
   } else if (looksXml) {
     rawRecords = extractFromRssPayload(fetchRes.text, cfg, defaultCategory);
   } else {
-    rawRecords = extractFromHtmlCss(fetchRes.text, fetchRes.finalUrl || portal.url, cfg, defaultCategory);
+    rawRecords = extractFromHtmlCss(fetchRes.text, fetchRes.finalUrl || portal.url, cfg, defaultCategory, portal.name || '');
   }
 
   const uniqueCompanies = deduplicateExtractedCompanies(rawRecords);

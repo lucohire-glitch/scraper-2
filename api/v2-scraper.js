@@ -18,9 +18,10 @@ process.env.V2_INGEST_STORE_PATH = STORE_TMP_PATH;
 process.env.SCRAPER_API_KEY = SHARED_SCRAPER_KEY;
 
 const ADMIN_AUTH_CACHE = new Map();
-let cachedSqliteBlobTime = '';
-let cachedStoreBlobTime = '';
+let lastSqliteUploadedMs = 0;
+let lastStoreUploadedMs = 0;
 let runtimePromise = null;
+let hydrationPromise = null;
 
 async function getRuntime() {
   if (!runtimePromise) {
@@ -48,7 +49,7 @@ async function readStreamToBuffer(stream) {
   return Buffer.concat(chunks);
 }
 
-async function hydrateFromBlob(dbMod) {
+async function doHydrateFromBlob(dbMod) {
   if (!process.env.BLOB_READ_WRITE_TOKEN) {
     if (!dbMod.isDbInitialized()) {
       await dbMod.initDb();
@@ -68,9 +69,9 @@ async function hydrateFromBlob(dbMod) {
     console.warn('[V2 Vercel] Blob list warning:', err?.message || err);
   }
 
-  const sqliteUploadedIso = sqliteBlobMeta?.uploadedAt ? new Date(sqliteBlobMeta.uploadedAt).toISOString() : '';
+  const sqliteBlobMs = sqliteBlobMeta?.uploadedAt ? new Date(sqliteBlobMeta.uploadedAt).getTime() : 0;
   const needSqliteDownload =
-    sqliteBlobMeta && (!fs.existsSync(SQLITE_TMP_PATH) || sqliteUploadedIso !== cachedSqliteBlobTime);
+    sqliteBlobMeta && (!fs.existsSync(SQLITE_TMP_PATH) || sqliteBlobMs > lastSqliteUploadedMs + 2000);
 
   if (needSqliteDownload) {
     dbMod.resetSqliteConnection();
@@ -85,26 +86,35 @@ async function hydrateFromBlob(dbMod) {
     if (blobRes?.statusCode === 200 && blobRes.stream) {
       const buf = await readStreamToBuffer(blobRes.stream);
       fs.writeFileSync(SQLITE_TMP_PATH, buf);
-      cachedSqliteBlobTime = sqliteUploadedIso;
+      lastSqliteUploadedMs = sqliteBlobMs;
     }
   }
 
-  const storeUploadedIso = storeBlobMeta?.uploadedAt ? new Date(storeBlobMeta.uploadedAt).toISOString() : '';
+  const storeBlobMs = storeBlobMeta?.uploadedAt ? new Date(storeBlobMeta.uploadedAt).getTime() : 0;
   const needStoreDownload =
-    storeBlobMeta && (!fs.existsSync(STORE_TMP_PATH) || storeUploadedIso !== cachedStoreBlobTime);
+    storeBlobMeta && (!fs.existsSync(STORE_TMP_PATH) || storeBlobMs > lastStoreUploadedMs + 2000);
 
   if (needStoreDownload) {
     const blobRes = await get(BLOB_STORE_KEY, { access: 'private' });
     if (blobRes?.statusCode === 200 && blobRes.stream) {
       const buf = await readStreamToBuffer(blobRes.stream);
       fs.writeFileSync(STORE_TMP_PATH, buf);
-      cachedStoreBlobTime = storeUploadedIso;
+      lastStoreUploadedMs = storeBlobMs;
     }
   }
 
   if (!dbMod.isDbInitialized()) {
     await dbMod.initDb();
   }
+}
+
+async function hydrateFromBlob(dbMod) {
+  if (!hydrationPromise) {
+    hydrationPromise = doHydrateFromBlob(dbMod).finally(() => {
+      hydrationPromise = null;
+    });
+  }
+  return hydrationPromise;
 }
 
 async function persistToBlob(dbMod, { dbChanged = false, storeChanged = false } = {}) {
@@ -120,9 +130,7 @@ async function persistToBlob(dbMod, { dbChanged = false, storeChanged = false } 
         allowOverwrite: true,
         contentType: 'application/octet-stream',
       });
-      if (uploaded?.pathname) {
-        cachedSqliteBlobTime = new Date().toISOString();
-      }
+      lastSqliteUploadedMs = uploaded?.uploadedAt ? new Date(uploaded.uploadedAt).getTime() : Date.now() + 2000;
     }
   }
 
@@ -134,9 +142,7 @@ async function persistToBlob(dbMod, { dbChanged = false, storeChanged = false } 
       allowOverwrite: true,
       contentType: 'application/json',
     });
-    if (uploaded?.pathname) {
-      cachedStoreBlobTime = new Date().toISOString();
-    }
+    lastStoreUploadedMs = uploaded?.uploadedAt ? new Date(uploaded.uploadedAt).getTime() : Date.now() + 2000;
   }
 }
 
@@ -455,10 +461,21 @@ export default async function handler(req, res) {
 
     const upstreamRes = await dispatchToScraperApp(scraperApp, req, `${mappedApiPath}${queryString}`);
 
-    const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(String(req.method || 'GET').toUpperCase());
+    const methodUpper = String(req.method || 'GET').toUpperCase();
+    const isReadOnlyPost =
+      subPath === '/portals/test' ||
+      subPath === '/test-portal' ||
+      subPath === '/college-students/test-dedup';
+    const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(methodUpper) && !isReadOnlyPost;
+
     if (isMutation && upstreamRes.statusCode >= 200 && upstreamRes.statusCode < 400) {
       let storeChanged = false;
-      if (subPath === '/companies/enrich-websites') {
+      const affectsCompanies =
+        subPath === '/companies' ||
+        subPath === '/companies/enrich-websites' ||
+        subPath === '/stage1/run-all' ||
+        /^\/portals\/\d+\/run-stage1$/.test(subPath);
+      if (affectsCompanies) {
         await syncCompaniesInProcess(db, store).catch(() => null);
         storeChanged = true;
       }

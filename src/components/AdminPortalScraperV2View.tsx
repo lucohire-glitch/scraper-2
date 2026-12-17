@@ -46,6 +46,7 @@ import {
   runV2Stage1Portal,
   runV2Stage1All,
   fetchV2Companies,
+  createV2Company,
   fetchV2Runs,
   fetchV2Settings,
   updateV2Settings,
@@ -181,7 +182,7 @@ export default function AdminPortalScraperV2View({ onOpenJobScraperV2: _onOpenJo
   const [runsPage, setRunsPage] = useState(1);
   const [runsPageSize, setRunsPageSize] = useState(10);
   const [portalsPage, setPortalsPage] = useState(1);
-  const [portalsPageSize, setPortalsPageSize] = useState(15);
+  const [portalsPageSize, setPortalsPageSize] = useState(25);
   const [breakdownPage, setBreakdownPage] = useState(1);
   const [breakdownPageSize, setBreakdownPageSize] = useState(15);
   const [companiesPage, setCompaniesPage] = useState(1);
@@ -246,6 +247,14 @@ export default function AdminPortalScraperV2View({ onOpenJobScraperV2: _onOpenJo
   const [cfgJsonCityField, setCfgJsonCityField] = useState('location');
   const [cfgJsonCategoryField, setCfgJsonCategoryField] = useState('category');
   const [modalTestResult, setModalTestResult] = useState<V2TestPortalResponse | null>(null);
+
+  // Add Company Modal state
+  const [addCompanyModalOpen, setAddCompanyModalOpen] = useState(false);
+  const [newCompName, setNewCompName] = useState('');
+  const [newCompWebsite, setNewCompWebsite] = useState('');
+  const [newCompCity, setNewCompCity] = useState('');
+  const [newCompCategory, setNewCompCategory] = useState('General');
+  const [addCompanyError, setAddCompanyError] = useState('');
 
   // Editable 2-Server Metadata inputs
   const [server2DomainInput, setServer2DomainInput] = useState('');
@@ -497,7 +506,7 @@ export default function AdminPortalScraperV2View({ onOpenJobScraperV2: _onOpenJo
         });
         setFeedback({ type: 'ok', text: `Portal "${newName.trim()}" updated without code changes!` });
       } else {
-        await createV2Portal({
+        const createdRes = await createV2Portal({
           name: newName.trim(),
           url: newUrl.trim(),
           group_name: newGroup,
@@ -506,7 +515,17 @@ export default function AdminPortalScraperV2View({ onOpenJobScraperV2: _onOpenJo
           extract_config: buildNewExtractConfig(),
           is_enabled: true,
         });
-        setFeedback({ type: 'ok', text: 'New portal saved without code changes!' });
+        let runSummaryText = '';
+        if (createdRes?.portal?.id) {
+          const runRes = await runV2Stage1Portal(createdRes.portal.id).catch(() => null);
+          if (runRes?.result) {
+            runSummaryText = ` Extracted ${runRes.result.newCompanies ?? 0} new company(s) (${runRes.result.duplicatesSkipped ?? 0} duplicates skipped).`;
+          }
+        }
+        setFeedback({
+          type: 'ok',
+          text: `New portal "${newName.trim()}" saved without code changes!${runSummaryText}`,
+        });
       }
       setAddModalOpen(false);
       setEditingPortalId(null);
@@ -516,6 +535,40 @@ export default function AdminPortalScraperV2View({ onOpenJobScraperV2: _onOpenJo
       await loadAll();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err?.message || 'Failed to save portal' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveNewCompany = async () => {
+    const compName = newCompName.trim();
+    if (!compName || compName.length < 2) {
+      setAddCompanyError('Company Name is required.');
+      return;
+    }
+    setBusyAction('add-company');
+    setAddCompanyError('');
+    try {
+      const res = await createV2Company({
+        company_name: compName,
+        website: newCompWebsite.trim(),
+        city: newCompCity.trim() || 'India',
+        category: newCompCategory.trim() || 'General',
+      });
+      setAddCompanyModalOpen(false);
+      setNewCompName('');
+      setNewCompWebsite('');
+      setNewCompCity('');
+      setNewCompCategory('General');
+      setFeedback({
+        type: 'ok',
+        text: `Company "${res.company?.company_name || compName}" added${res.company?.website ? ` with website ${res.company.website}` : ''} & synced to Ingest Feed!`,
+      });
+      await loadAll();
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to add company';
+      setAddCompanyError(msg);
+      setFeedback({ type: 'err', text: msg });
     } finally {
       setBusyAction(null);
     }
@@ -1601,6 +1654,17 @@ export default function AdminPortalScraperV2View({ onOpenJobScraperV2: _onOpenJo
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
                   type="button"
+                  className="v2s-btn sm success"
+                  onClick={() => {
+                    setAddCompanyError('');
+                    setAddCompanyModalOpen(true);
+                  }}
+                  disabled={!server2Connected || !!busyAction}
+                >
+                  <Plus size={13} /> Add Company
+                </button>
+                <button
+                  type="button"
                   className="v2s-btn sm primary"
                   onClick={handleEnrichWebsites}
                   disabled={!server2Connected || !!busyAction}
@@ -2612,6 +2676,93 @@ export default function AdminPortalScraperV2View({ onOpenJobScraperV2: _onOpenJo
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ADD COMPANY MODAL */}
+      {addCompanyModalOpen && (
+        <div className="v2s-modal-backdrop" onClick={() => setAddCompanyModalOpen(false)}>
+          <div className="v2s-modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0 }}>+ Add Company to Master List</h3>
+              <button
+                type="button"
+                className="v2s-btn sm"
+                onClick={() => setAddCompanyModalOpen(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <p style={{ margin: '6px 0 12px', fontSize: 12, color: '#475569' }}>
+              Website blank chhodne par official website automatically verify/lookup hogi. Same Company Name ya Domain dobara add karne par duplicate automatically block hoga.
+            </p>
+
+            {addCompanyError && (
+              <div className="v2s-banner err" style={{ marginBottom: 10 }}>
+                <AlertTriangle size={14} />
+                <span>{addCompanyError}</span>
+              </div>
+            )}
+
+            <div className="v2s-form-grid">
+              <div className="v2s-field">
+                <label>Company Name *</label>
+                <input
+                  className="v2s-input full"
+                  placeholder="e.g., Zoho Corporation"
+                  value={newCompName}
+                  onChange={(e) => setNewCompName(e.target.value)}
+                />
+              </div>
+              <div className="v2s-field">
+                <label>Official Website (Optional)</label>
+                <input
+                  className="v2s-input full"
+                  placeholder="https://www.zoho.com"
+                  value={newCompWebsite}
+                  onChange={(e) => setNewCompWebsite(e.target.value)}
+                />
+              </div>
+              <div className="v2s-field">
+                <label>City</label>
+                <input
+                  className="v2s-input full"
+                  placeholder="e.g., Chennai, India"
+                  value={newCompCity}
+                  onChange={(e) => setNewCompCity(e.target.value)}
+                />
+              </div>
+              <div className="v2s-field">
+                <label>Category</label>
+                <input
+                  className="v2s-input full"
+                  placeholder="e.g., Tech + Design, Fresher, Govt"
+                  value={newCompCategory}
+                  onChange={(e) => setNewCompCategory(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 14 }}>
+              <button
+                type="button"
+                className="v2s-btn"
+                onClick={() => setAddCompanyModalOpen(false)}
+                disabled={!!busyAction}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="v2s-btn primary"
+                onClick={handleSaveNewCompany}
+                disabled={!!busyAction}
+              >
+                <Plus size={14} />
+                {busyAction === 'add-company' ? 'Adding & Syncing...' : 'Add Company'}
+              </button>
+            </div>
           </div>
         </div>
       )}

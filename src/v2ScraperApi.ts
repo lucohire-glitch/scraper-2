@@ -196,6 +196,17 @@ export const fetchV2Companies = (params: { page?: number; limit?: number; search
   }>(`/companies?${qs.toString()}`);
 };
 
+export const createV2Company = (payload: {
+  company_name: string;
+  website?: string;
+  city?: string;
+  category?: string;
+}) =>
+  v2AdminFetch<{ success: boolean; company: V2CompanyMasterItem; duplicate?: boolean }>('/companies', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
 export interface V2Stage2Stats {
   companiesWithWebsite: number;
   companiesScraped: number;

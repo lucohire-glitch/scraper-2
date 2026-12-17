@@ -5,7 +5,8 @@ import express from 'express';
 import cors from 'cors';
 import { initDb, getDbDriver, queryAll, queryOne, execute, getAllSettings, setSetting } from './db.js';
 import { getRateLimitMs } from './compliance.js';
-import { slugify } from './normalizers.js';
+import { cleanText, normalizeCompanyName, normalizeDomain, slugify, toOriginWebsite } from './normalizers.js';
+import { resolveCompanyWebsite } from './websiteResolver.js';
 import { testPortalExtraction, runStage1ForPortal, runStage1ForPortals, enrichMissingCompanyWebsites } from './stage1Extractor.js';
 import { runStage2ForApprovedCompanies } from './stage2Extractor.js';
 import { scrapeCollegePublicStudents, runLiveStudentDedupProof } from './collegeStudentExtractor.js';
@@ -262,6 +263,57 @@ app.get('/api/companies', asyncWrap(async (req, res) => {
       company_count: Number(r.company_count || 0),
     })),
   });
+}));
+
+// Manually add a single company (with dedup check + auto website verification)
+app.post('/api/companies', asyncWrap(async (req, res) => {
+  const rawName = cleanText(req.body?.company_name || '', 160);
+  const normName = normalizeCompanyName(rawName);
+  if (!rawName || !normName || rawName.length < 2) {
+    return res.status(400).json({ success: false, error: 'Valid company name is required.' });
+  }
+
+  let website = toOriginWebsite(req.body?.website || '');
+  if (!website) {
+    website = await resolveCompanyWebsite(rawName).catch(() => '');
+  }
+  const normDomain = normalizeDomain(website);
+
+  let existing = null;
+  if (normDomain) {
+    existing = await queryOne(`SELECT id, company_name, website FROM v2_company_master WHERE normalized_domain = ?`, [normDomain]);
+  }
+  if (!existing) {
+    existing = await queryOne(`SELECT id, company_name, website FROM v2_company_master WHERE normalized_name = ?`, [normName]);
+  }
+  if (existing) {
+    return res.status(409).json({
+      success: false,
+      duplicate: true,
+      error: `Duplicate company blocked: "${existing.company_name}" already exists in Company Master List.`,
+      existing,
+    });
+  }
+
+  const city = cleanText(req.body?.city || '', 120) || 'India';
+  const category = cleanText(req.body?.category || '', 100) || 'General';
+  const sourcePortalName = cleanText(req.body?.source_portal_name || '', 140) || 'Manual Admin Entry';
+  const nowIso = new Date().toISOString();
+
+  const ins = await execute(
+    `INSERT INTO v2_company_master (company_name, normalized_name, website, normalized_domain, career_url, city, category, source_portal_id, source_portal_name, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+    [rawName, normName, website || '', normDomain || '', '', city, category, sourcePortalName, nowIso, nowIso]
+  );
+
+  const created = await queryOne(`SELECT * FROM v2_company_master WHERE id = ?`, [ins.lastInsertId]) ||
+    await queryOne(`SELECT * FROM v2_company_master WHERE normalized_name = ?`, [normName]);
+
+  if (process.env.V2_SERVERLESS !== 'true') {
+    await pushCleanDataToLucohire().catch(() => null);
+  }
+
+  res.status(201).json({ success: true, company: created });
 }));
 
 // Enrich missing company websites via multi-tier verified directory + live probe, then auto-sync
